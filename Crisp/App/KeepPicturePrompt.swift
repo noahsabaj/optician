@@ -5,9 +5,10 @@ import SwiftUI
 /// Esc and the end of the countdown all go back, as in System Settings.
 @MainActor
 enum KeepPicturePrompt {
-    static func ask(on displayID: CGDirectDisplayID) async -> Bool {
+    /// `chart` shows what to look at when the color signal is what changed.
+    static func ask(on displayID: CGDirectDisplayID, chart: Bool = false) async -> Bool {
         await withCheckedContinuation { done in
-            let panel = KeepPicturePanel(displayID: displayID) { done.resume(returning: $0) }
+            let panel = KeepPicturePanel(displayID: displayID, chart: chart) { done.resume(returning: $0) }
             panel.show()
         }
     }
@@ -18,7 +19,7 @@ private final class KeepPicturePanel: NSPanel {
     private var answer: ((Bool) -> Void)?
     private var screenWatch: NSObjectProtocol?
 
-    init(displayID: CGDirectDisplayID, answer: @escaping (Bool) -> Void) {
+    init(displayID: CGDirectDisplayID, chart: Bool, answer: @escaping (Bool) -> Void) {
         self.displayID = displayID
         self.answer = answer
         super.init(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
@@ -30,7 +31,7 @@ private final class KeepPicturePanel: NSPanel {
         level = .modalPanel
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let host = NSHostingView(rootView: KeepPictureView(
-            deadline: Date(timeIntervalSinceNow: TimeInterval(DisplayTrial.seconds))
+            chart: chart, deadline: Date(timeIntervalSinceNow: TimeInterval(DisplayTrial.seconds))
         ) { [weak self] in self?.finish($0) })
         host.safeAreaRegions = []  // the hidden title bar would leave a gap on top
         contentView = host
@@ -67,6 +68,7 @@ private final class KeepPicturePanel: NSPanel {
 }
 
 private struct KeepPictureView: View {
+    let chart: Bool
     let deadline: Date
     let answer: (Bool) -> Void
     @State private var remaining = DisplayTrial.seconds
@@ -82,6 +84,7 @@ private struct KeepPictureView: View {
                 .font(.callout)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+            if chart { EyeChart().frame(width: 260).padding(.top, 12) }
             HStack(spacing: 10) {
                 Button("Keep") { answer(true) }
                 Button("Go Back") { answer(false) }.keyboardShortcut(.defaultAction)

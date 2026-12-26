@@ -32,8 +32,8 @@ targets:
         # Without an explicit MARKETING_VERSION the generated Info.plist omits
         # CFBundleShortVersionString and the app self-reports 1.0.0 forever,
         # which keeps the update banner visible even on the latest release.
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_NSHumanReadableCopyright: "Optician, based on Crisp. Free and open source."
         INFOPLIST_KEY_NSAppleEventsUsageDescription: "Optician uses System Events to switch Dark Mode with the system's animated transition."
@@ -76,6 +76,8 @@ targets:
       - path: Crisp/Models/DisplayLinkFormat.swift
       - path: Crisp/Models/DisplayTrial.swift
       - path: Crisp/Models/DisplayCheckup.swift
+      - path: Crisp/Models/CheckupHistory.swift
+      - path: Crisp/Models/BrightnessKeyMapping.swift
       - path: Crisp/Models/DisplayModeGeometry.swift
       - path: Crisp/Models/DisplayModeCommitScope.swift
       - path: Crisp/Models/DDCServiceMatcher.swift

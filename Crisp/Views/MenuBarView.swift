@@ -374,109 +374,6 @@ struct SettingsView: View {
     /// Opt-in switch for brightness-key redirection, shown only while the keys can't work: the in-context
     /// trigger for the trust prompt. On macOS 27.3 the grant takes steps in System Settings, shown under the
     /// switch; a "Choose Apps" grant gets a warning (#365).
-    private struct BrightnessKeysPermissionNotice: View {
-        let access: KeyAccess
-        // ponytail: local intent so the switch animates on tap; harmless if denied.
-        @State private var requesting = BrightnessKeyService.shared.asked
-
-        private var splitPermissions: Bool {
-            if #available(macOS 27.3, *) { return true }
-            return false
-        }
-
-        private var isOn: Bool { requesting || access == .pending }
-
-        var body: some View {
-            if access == .limited {
-                limitedNotice
-            } else {
-                askRow
-            }
-        }
-
-        private var limitedNotice: some View {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    MenuItemIcon(systemName: "exclamationmark", color: .orange)
-                        .accessibilityHidden(true)
-                    Text("Brightness and volume keys")
-                        .font(.body)
-                    Spacer()
-                }
-                // swiftlint:disable:next line_length - localized literal, splitting would change its catalog key
-                Text("Crisp was added with Choose Apps, which cannot reach the keys. In System & App Protection Override, remove Crisp with −, then add it again with Override System Protections.")
-                    .font(.caption)
-                    .foregroundColor(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Open System Settings") { BrightnessKeyService.openSettings() }
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-        }
-
-        private var steps: some View {
-            KeyPermissionSteps(inForm: false)
-                .controlSize(.small)
-                .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        }
-
-        private var askRow: some View {
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: Binding(
-                    get: { isOn },
-                    set: { on in
-                        requesting = on
-                        if on {
-                            BrightnessKeyService.requestAccess()
-                        } else {
-                            BrightnessKeyService.shared.asked = false
-                            BrightnessKeyService.shared.stop()
-                        }
-                    }
-                )) {
-                    HStack(spacing: 8) {
-                        MenuItemIcon(systemName: "keyboard", color: .accentColor, active: isOn)
-                            .accessibilityHidden(true)
-                        Text("Brightness and volume keys")
-                            .font(.body)
-                        Spacer()
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityElement(children: .combine)
-
-                if splitPermissions && isOn {
-                    steps
-                } else {
-                    Group {
-                        if splitPermissions {
-                            Text("Lets them control external displays. Needs System & App Protection Override once, no restart.")
-                        } else {
-                            Text("Lets them control external displays. Needs Accessibility access once, no restart.")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                // Back from System Settings without a grant: un-stick the toggle, except on 27.3, where the
-                // steps are what the user returns for.
-                if !splitPermissions && !AXIsProcessTrusted() { requesting = false }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in
-                // The switch may have been changed in the Keyboard tab.
-                if splitPermissions { requesting = BrightnessKeyService.shared.asked }
-            }
-        }
-    }
 
     var body: some View {
         // spacing 0: each row pads itself.
@@ -529,11 +426,8 @@ struct SettingsView: View {
                 .padding(.vertical, 3)
             }
 
-            // Asks while the keys can't work: without access they reach only the built-in. Which displays
-            // they adjust is set in Advanced Settings > Keyboard.
-            if keyAccess != .full {
-                BrightnessKeysPermissionNotice(access: keyAccess)
-            }
+            // With full access the keys are set up in Advanced Settings > Keyboard, volume keys included.
+            if keyAccess != .full { BrightnessKeyRow(inForm: false) }
 
             AdvancedSettingsRow(action: openAdvancedSettings)
 

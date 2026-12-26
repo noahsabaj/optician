@@ -16,6 +16,8 @@ final class HotkeyService {
         case hidpiToggle
         case builtinDisplayToggle
         case brightness(up: Bool)
+        /// A brightness key that BrightnessKeyRemap turned into F19 or F20.
+        case brightnessKey(up: Bool, fine: Bool)
         case volume(up: Bool)
         case muteVolume
     }
@@ -82,21 +84,31 @@ final class HotkeyService {
         if let shortcut = SettingsService.shared.shortcut(for: .mute) {
             register(shortcut, for: .muteVolume)
         }
+        if BrightnessKeyRemap.shared.isOn {
+            for (key, up) in [(kVK_F19, false), (kVK_F20, true)] {
+                register(UInt32(key), 0, for: .brightnessKey(up: up, fine: false))
+                register(UInt32(key), UInt32(optionKey | shiftKey), for: .brightnessKey(up: up, fine: true))
+            }
+        }
         Self.log.info("synced: \(self.registrations.count) hotkey(s) registered")
     }
 
     private func register(_ shortcut: KeyboardShortcut, for target: Target) {
+        register(shortcut.keyCode, shortcut.carbonModifiers, for: target)
+    }
+
+    private func register(_ keyCode: UInt32, _ modifiers: UInt32, for target: Target) {
         installHandlerIfNeeded()
         let id = nextID
         nextID &+= 1
         var ref: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: OSType(0x4372_7370), id: id)  // "Crsp"
-        let status = RegisterEventHotKey(shortcut.keyCode, shortcut.carbonModifiers, hotKeyID,
+        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID,
                                          GetEventDispatcherTarget(), 0, &ref)
         if let ref {
             registrations[id] = (ref, target)
         } else {
-            Self.log.error("RegisterEventHotKey failed (status \(status)) for \(shortcut.display, privacy: .public)")
+            Self.log.error("RegisterEventHotKey failed (status \(status)) for key \(keyCode), modifiers \(modifiers)")
         }
     }
 
@@ -146,6 +158,10 @@ final class HotkeyService {
         case .brightness(let up):
             BrightnessKeyService.shared.adjustFromShortcut(up: up)
             startRepeat { BrightnessKeyService.shared.adjustFromShortcut(up: up) }
+        case .brightnessKey(let up, let fine):
+            BrightnessKeyRemap.shared.heard()
+            BrightnessKeyService.shared.adjustFromShortcut(up: up, fine: fine)
+            startRepeat { BrightnessKeyService.shared.adjustFromShortcut(up: up, fine: fine) }
         case .volume(let up):
             BrightnessKeyService.shared.adjustVolumeFromShortcut(up: up)
             startRepeat { BrightnessKeyService.shared.adjustVolumeFromShortcut(up: up) }
@@ -160,7 +176,7 @@ final class HotkeyService {
     /// cut it short.
     private func releaseHeld(id: UInt32) {
         switch registrations[id]?.target {
-        case .brightness, .volume: stopRepeat()
+        case .brightness, .brightnessKey, .volume: stopRepeat()
         default: break
         }
     }

@@ -244,7 +244,9 @@ final class CrispControlServer {
         guard let display = DisplayCheckupService.displays(in: displays).first(where: { $0.displayID == id }) else {
             return CrispControlModel.encode(.failure("a checkup is for external monitors"))
         }
-        return CrispControlModel.encode(CrispControlResponse(ok: true, checkup: DisplayCheckupService.findings(for: display).map {
+        return CrispControlModel.encode(CrispControlResponse(ok: true, checkup: CheckupMonitor.shared.visible(
+            DisplayCheckupService.findings(for: display), on: display
+        ).map {
             CrispControlFinding(topic: $0.topic.rawValue, level: $0.level.rawValue, title: $0.title,
                                 detail: $0.detail, technical: $0.technical, fixable: $0.fix != nil)
         }))

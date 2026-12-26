@@ -73,6 +73,12 @@ DisplayLinkService and DisplayTrial (Optician). WindowServer keeps a list of sig
 
 WindowServer saves the format per display arrangement, so lid open and lid closed count separately. The app's own record puts a kept format back in an arrangement that does not have it yet.
 
+CheckupMonitor logs the mode and signal 20 s after every wake and reconnect, so what a kept format lives through can be read back later:
+
+```sh
+log show --last 1d --predicate 'subsystem == "com.crisp.app" && category == "checkup"' --style compact
+```
+
 Not measured yet: display sleep and wake, a restart, unplugging, HDR monitors, DisplayPort and USB-C, and any macOS before 27.4.
 
 ## DisplayColorModeService

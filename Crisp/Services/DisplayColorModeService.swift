@@ -37,7 +37,9 @@ final class DisplayColorModeService {
         defer { applyingUUIDs.remove(display.displayUUID) }
         var outcome = DisplayTrialOutcome.kept
         if mode.id != context.current.id {
-            outcome = await trial(of: mode, from: context.current, on: id).run { await KeepPicturePrompt.ask(on: id) }
+            outcome = await trial(of: mode, from: context.current, on: id).run {
+                await KeepPicturePrompt.ask(on: id, chart: true)
+            }
         }
         if outcome == .kept, let data = try? JSONEncoder().encode(SavedColorMode(mode, timing: currentTiming(for: id))) {
             UserDefaults.standard.set(data, forKey: Self.preferenceKey(for: display.displayUUID))

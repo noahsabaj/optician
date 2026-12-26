@@ -168,6 +168,7 @@ struct AdvancedGeneralTab: View {
 /// Curated global-shortcut actions (#61, #160, #23). Per-preset shortcuts live on the presets.
 struct AdvancedKeyboardTab: View {
     @ObservedObject private var settings = SettingsService.shared
+    @ObservedObject private var remap = BrightnessKeyRemap.shared
     @ObservedObject private var displayToggle = PhysicalDisplayToggleService.shared
     @EnvironmentObject var displayManager: DisplayManager
     // Until the keys can work the section asks for access (the panel asks too); then it picks which displays
@@ -188,24 +189,9 @@ struct AdvancedKeyboardTab: View {
     var body: some View {
         Form {
             Section {
+                if keyAccess != .full || remap.isOn { BrightnessKeyRow(inForm: true) }
+                if keyAccess == .full || remap.isOn { brightnessTargets }
                 if keyAccess == .full {
-                    Picker("Brightness Keys", selection: $settings.brightnessKeyTarget) {
-                        ForEach(BrightnessKeyTarget.allCases, id: \.self) { Text(targetName($0)).tag($0) }
-                    }
-                    if settings.brightnessKeyTarget == .selected {
-                        ForEach(displayManager.displays) { display in
-                            Toggle(display.name, isOn: Binding(
-                                get: { settings.brightnessKeySelectedDisplayUUIDs.contains(display.displayUUID) },
-                                set: { isOn in
-                                    if isOn {
-                                        settings.brightnessKeySelectedDisplayUUIDs.insert(display.displayUUID)
-                                    } else {
-                                        settings.brightnessKeySelectedDisplayUUIDs.remove(display.displayUUID)
-                                    }
-                                }
-                            ))
-                        }
-                    }
                     Picker("Volume Keys", selection: $settings.volumeKeyTarget) {
                         Text("Follow the audio output").tag(VolumeKeyTarget.audioOutput)
                         Text("Selected displays only").tag(VolumeKeyTarget.selected)
@@ -301,6 +287,26 @@ struct AdvancedKeyboardTab: View {
             requesting = BrightnessKeyService.shared.asked
         }
         .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
+    }
+
+    @ViewBuilder private var brightnessTargets: some View {
+        Picker("Brightness Keys", selection: $settings.brightnessKeyTarget) {
+            ForEach(BrightnessKeyTarget.allCases, id: \.self) { Text(targetName($0)).tag($0) }
+        }
+        if settings.brightnessKeyTarget == .selected {
+            ForEach(displayManager.displays) { display in
+                Toggle(display.name, isOn: Binding(
+                    get: { settings.brightnessKeySelectedDisplayUUIDs.contains(display.displayUUID) },
+                    set: { isOn in
+                        if isOn {
+                            settings.brightnessKeySelectedDisplayUUIDs.insert(display.displayUUID)
+                        } else {
+                            settings.brightnessKeySelectedDisplayUUIDs.remove(display.displayUUID)
+                        }
+                    }
+                ))
+            }
+        }
     }
 
     private func targetName(_ target: BrightnessKeyTarget) -> String {

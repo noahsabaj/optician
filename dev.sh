@@ -39,5 +39,6 @@ if running; then
 fi
 rm -rf /Applications/Optician.app
 ditto "$APP" /Applications/Optician.app
-open /Applications/Optician.app
+# Right after a quit, macOS can refuse once.
+open /Applications/Optician.app 2>/dev/null || { sleep 2; open /Applications/Optician.app; }
 echo "==> Optician is in /Applications and running"

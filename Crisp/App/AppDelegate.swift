@@ -59,7 +59,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Prevent duplicate launch via an exclusive file lock. Unlike consulting
         // NSWorkspace (whose entries linger during teardown and race with fast
         // relaunches), flock is released by the kernel the moment a process dies.
-        let lockPath = NSTemporaryDirectory() + "crisp.lock"
+        let lockPath = NSTemporaryDirectory() + "optician.lock"
         let lockFD = open(lockPath, O_CREAT | O_RDWR, 0o600)
         if lockFD == -1 || flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
             exit(0)
@@ -92,6 +92,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        BrightnessKeyRemap.shared.start()
+        CheckupMonitor.shared.start(displayManager)
         // Global shortcuts (presets + Toggle HiDPI, #61); Carbon hotkeys need no Accessibility grant.
         HotkeyService.shared.syncRegistrations()
 
@@ -221,6 +223,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for obs in wakeObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
+        BrightnessKeyRemap.shared.stop()
         BrightnessKeyService.shared.stop()
         BrightnessBoostService.shared.prepareForTermination()
         MirroredModeService.shared.teardownAll()
@@ -324,40 +327,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The cup (#266) already says Keep Awake is on, so the dot hides while it shows.
         keepAwakeCancellable = KeepAwakeService.shared.$isActive
             .combineLatest(SettingsService.shared.$showKeepAwakeInMenuBar)
-            .sink { [weak self] active, cup in self?.updateStatusIcon(active: active && !cup, animated: true) }
+            .combineLatest(CheckupMonitor.shared.$worse)
+            .sink { [weak self] keepAwake, worse in
+                let awake = keepAwake.0 && !keepAwake.1
+                self?.updateStatusIcon(active: awake || !worse.isEmpty, animated: true, isWarning: !worse.isEmpty)
+            }
         keepAwakeItem = KeepAwakeStatusItem()
-    }
-
-    private func updateStatusIcon(active: Bool, animated: Bool) {
-        guard let button = statusItem?.button else { return }
-        let badge = keepAwakeBadge ?? makeKeepAwakeBadge(on: button)
-        keepAwakeBadge = badge
-        let target: CGFloat = active ? 1 : 0
-        guard animated else { badge.alphaValue = target; return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            badge.animator().alphaValue = target
-        }
-    }
-
-    private func makeKeepAwakeBadge(on button: NSStatusBarButton) -> NSView {
-        let d: CGFloat = 6
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
-        dot.layer?.cornerRadius = d / 2
-        dot.alphaValue = 0
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(dot)
-        let icon = button.image?.size ?? .zero
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: d),
-            dot.heightAnchor.constraint(equalToConstant: d),
-            dot.trailingAnchor.constraint(equalTo: button.centerXAnchor, constant: icon.width / 2 + 1),
-            dot.bottomAnchor.constraint(equalTo: button.centerYAnchor, constant: icon.height / 2 + 1)
-        ])
-        return dot
     }
 
     private var isWarmed = false
@@ -1199,3 +1174,41 @@ extension AppDelegate: @MainActor NSStatusItemExpandedInterfaceDelegate {
     }
 }
 #endif
+
+// MARK: - Menu bar icon dot
+
+extension AppDelegate {
+    /// `isWarning`: the Checkup has news, which outranks Keep Awake.
+    private func updateStatusIcon(active: Bool, animated: Bool, isWarning: Bool = false) {
+        guard let button = statusItem?.button else { return }
+        let badge = keepAwakeBadge ?? makeKeepAwakeBadge(on: button)
+        keepAwakeBadge = badge
+        badge.layer?.backgroundColor = (isWarning ? NSColor.systemRed : .systemOrange).cgColor
+        let target: CGFloat = active ? 1 : 0
+        guard animated else { badge.alphaValue = target; return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            badge.animator().alphaValue = target
+        }
+    }
+
+    private func makeKeepAwakeBadge(on button: NSStatusBarButton) -> NSView {
+        let d: CGFloat = 6
+        let dot = NSView()
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+        dot.layer?.cornerRadius = d / 2
+        dot.alphaValue = 0
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(dot)
+        let icon = button.image?.size ?? .zero
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: d),
+            dot.heightAnchor.constraint(equalToConstant: d),
+            dot.trailingAnchor.constraint(equalTo: button.centerXAnchor, constant: icon.width / 2 + 1),
+            dot.bottomAnchor.constraint(equalTo: button.centerYAnchor, constant: icon.height / 2 + 1)
+        ])
+        return dot
+    }
+}
