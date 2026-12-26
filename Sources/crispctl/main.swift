@@ -95,7 +95,7 @@ private func receive(from client: Int32) throws -> Data {
     }
 }
 private func fail(_ message: String, code: Int32) -> Never {
-    FileHandle.standardError.write(jsonOutput ? CrispControlModel.encode(.failure(message)) : Data("error: \(message)\n".utf8))
+    FileHandle.standardError.write(jsonOutput ? CrispControlModel.encode(.failure(branded(message))) : Data("error: \(branded(message))\n".utf8))
     Darwin.exit(code)
 }
 /// The version of the Crisp this tool ships in: crispctl lives at Crisp.app/Contents/MacOS/,
@@ -104,7 +104,7 @@ private func bundledVersion() -> String {
     guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return "unknown" }
     let plist = executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
     guard let info = NSDictionary(contentsOf: plist), let version = info["CFBundleShortVersionString"] as? String else {
-        return "unknown (not inside Crisp.app)"
+        return "unknown (not inside Optician.app)"
     }
     return version
 }
@@ -112,10 +112,10 @@ private func bundledVersion() -> String {
 private func installSkill(for agent: String) -> Never {
     let file = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(CrispControlCLIModel.skillFolders[agent] ?? "")
-        .appendingPathComponent("crispctl/SKILL.md")
+        .appendingPathComponent("opticianctl/SKILL.md")
     do {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(CrispControlSkill.text.utf8).write(to: file, options: .atomic)
+        try Data(branded(CrispControlSkill.text).utf8).write(to: file, options: .atomic)
     } catch {
         fail("could not write \(file.path): \(error.localizedDescription)", code: 1)
     }
@@ -127,16 +127,16 @@ switch CrispControlCLIModel.parse(arguments: CommandLine.arguments.dropFirst().f
 case let .request(value): request = value
 case let .help(topic):
     switch topic {
-    case .all: print(CrispControlCLIModel.help)
-    case let .group(group): print(CrispControlCLIModel.help(for: group))
-    case let .command(entry): print(CrispControlCLIModel.help(for: entry))
+    case .all: print(branded(CrispControlCLIModel.help))
+    case let .group(group): print(branded(CrispControlCLIModel.help(for: group)))
+    case let .command(entry): print(branded(CrispControlCLIModel.help(for: entry)))
     }
     Darwin.exit(EXIT_SUCCESS)
 case .version:
-    print("crispctl \(bundledVersion())")
+    print("opticianctl \(bundledVersion())")
     Darwin.exit(EXIT_SUCCESS)
 case .showSkill:
-    print(CrispControlSkill.text, terminator: "")
+    print(branded(CrispControlSkill.text), terminator: "")
     Darwin.exit(EXIT_SUCCESS)
 case let .installSkill(agent):
     installSkill(for: agent)
@@ -175,11 +175,12 @@ do {
         }
         Darwin.exit(EXIT_SUCCESS)
     case .serverFailure:
+        let message = (try? JSONDecoder().decode(CrispControlResponse.self, from: response))?.error ?? ""
         if jsonOutput {
-            FileHandle.standardOutput.write(response)
+            FileHandle.standardOutput.write(CrispControlModel.encode(.failure(branded(message))))
             Darwin.exit(3)
         }
-        fail((try? JSONDecoder().decode(CrispControlResponse.self, from: response))?.error ?? "", code: 3)
+        fail(message, code: 3)
     case .invalid:
         throw ClientFailure(message: "server returned invalid response")
     }

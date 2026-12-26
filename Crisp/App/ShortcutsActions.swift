@@ -2,7 +2,7 @@ import AppIntents
 
 // Crisp's actions in Shortcuts (#188). Each sends the request crispctl would, through
 // CrispControlServer.handle, so checks, errors and connection serialisation are crispctl's.
-// Metadata: scripts/appintents.sh.
+// Xcode writes the metadata Shortcuts reads.
 
 /// Sends one crispctl request in-process; a refusal becomes the action's error.
 @MainActor

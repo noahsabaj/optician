@@ -274,7 +274,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // native one, which a fixed length can't follow.
         let length = SystemLook.isMacOS27OrLater ? NSStatusItem.variableLength : NSStatusItem.squareLength
         let item = NSStatusBar.system.statusItem(withLength: length)
-        item.button?.image = MenuBarIcon.symbol("sparkles.tv", description: "Crisp")
+        item.button?.image = MenuBarIcon.symbol("eyeglasses", description: "Optician")
         // Action stays wired for accessibility (AXPress); real clicks are
         // intercepted below and never reach the button.
         item.button?.target = self
@@ -575,6 +575,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             || CoreBrightnessService.shared.trueToneAvailable {
             blocks.append(block("effects") { ScreenEffectsView() })
         }
+        blocks.append(block("checkup", isOpen: { [weak dm] in !DisplayCheckupService.displays(in: dm?.displays ?? []).isEmpty }) {
+            CheckupRow { [weak self] in self?.openAdvancedSettings(tab: AdvancedSettingsWindowController.checkupTab) }
+        })
         blocks.append(block("presets") {
             VStack(alignment: .leading, spacing: 0) {
                 SectionDivider()
@@ -962,10 +965,10 @@ extension AppDelegate {
         return p
     }
 
-    func openAdvancedSettings() {
+    func openAdvancedSettings(tab: String? = nil) {
         closePanel()
         DispatchQueue.main.async { [weak self] in
-            self?.advancedSettings.show()
+            self?.advancedSettings.show(tab: tab)
         }
     }
 

@@ -2,7 +2,7 @@ import Foundation
 
 enum CrispControlSocket {
     static let path = FileManager.default.temporaryDirectory
-        .appendingPathComponent("crispctl.sock").path
+        .appendingPathComponent("opticianctl.sock").path
 }
 struct CrispControlResolution: Codable, Equatable {
     let logicalWidth: Int
@@ -94,7 +94,7 @@ struct CrispControlRequest: Codable, Equatable {
         case getRotation
         case setRotation
         case getVolume, setVolume, setMute
-        case listModes, getMode, setMode
+        case listModes, getMode, setMode, checkup
     }
 
     let command: Command
@@ -266,6 +266,7 @@ struct CrispControlResponse: Codable, Equatable {
     let virtualDisplay: CrispControlVirtualDisplay?
     let rotation: CrispControlRotationState?
     let modes: [CrispControlResolution]?
+    let checkup: [CrispControlFinding]?
     let error: String?
 
     init(
@@ -282,6 +283,7 @@ struct CrispControlResponse: Codable, Equatable {
         virtualDisplays: [CrispControlVirtualDisplay]? = nil,
         virtualDisplay: CrispControlVirtualDisplay? = nil,
         rotation: CrispControlRotationState? = nil, modes: [CrispControlResolution]? = nil,
+        checkup: [CrispControlFinding]? = nil,
         error: String? = nil
     ) {
         self.ok = ok
@@ -298,6 +300,7 @@ struct CrispControlResponse: Codable, Equatable {
         self.virtualDisplay = virtualDisplay
         self.rotation = rotation
         self.modes = modes
+        self.checkup = checkup
         self.error = error
     }
     static func success() -> Self { Self(ok: true) }
@@ -377,6 +380,7 @@ struct CrispControlResult {
     let rotationChange: CrispControlRotationChange?
     let volumeChange: CrispControlVolumeChange?
     let modeChange: CrispControlModeChange?
+    let checkupDisplayID: UInt32?
 
     init(
         _ response: CrispControlResponse,
@@ -391,7 +395,8 @@ struct CrispControlResult {
         virtualDisplayChange: CrispControlVirtualDisplayChange? = nil,
         virtualDisplayEdit: CrispControlVirtualDisplayEdit? = nil,
         rotationChange: CrispControlRotationChange? = nil,
-        volumeChange: CrispControlVolumeChange? = nil, modeChange: CrispControlModeChange? = nil
+        volumeChange: CrispControlVolumeChange? = nil, modeChange: CrispControlModeChange? = nil,
+        checkupDisplayID: UInt32? = nil
     ) {
         self.response = response
         self.brightnessChange = brightnessChange
@@ -407,6 +412,7 @@ struct CrispControlResult {
         self.rotationChange = rotationChange
         self.volumeChange = volumeChange
         self.modeChange = modeChange
+        self.checkupDisplayID = checkupDisplayID
     }
 }
 enum CrispControlModel {
@@ -503,7 +509,7 @@ enum CrispControlModel {
             return handleVirtualDisplay(request, virtualDisplays: virtualDisplays)
         case .createVirtualDisplay, .reconfigureVirtualDisplay, .removeVirtualDisplay:
             return handleVirtualDisplayEdit(request, virtualDisplays: virtualDisplays)
-        case .getRotation, .setRotation, .getVolume, .setVolume, .setMute, .listModes, .getMode, .setMode:
+        case .getRotation, .setRotation, .getVolume, .setVolume, .setMute, .listModes, .getMode, .setMode, .checkup:
             return handleDisplaySetting(request, displays: displays, rotation: rotation, modes: modes)
         }
     }
@@ -1289,7 +1295,7 @@ enum CrispControlText {
         case .getBrightnessBoost:
             guard let boost = response.brightnessBoost else { return "" }
             return boost.eligible ? onOff(boost.enabled) : "off (not eligible)"
-        case .getHDR, .getRotation, .getVolume, .getMode, .listModes: return valueText(response, for: command)
+        case .getHDR, .getRotation, .getVolume, .getMode, .listModes, .checkup: return valueText(response, for: command)
         case .connectDisplay, .disconnectDisplay, .toggleDisplay, .setInput:
             guard let display = response.display else { return "" }
             return printable(display.name) + ((display.connected ?? true) ? " connected" : " disconnected")
@@ -1312,6 +1318,7 @@ enum CrispControlText {
         switch command {
         case .getVolume: return response.display?.volume.map(percent) ?? ""
         case .getMode: return response.display?.resolution.map(modeText) ?? ""
+        case .checkup: return (response.checkup ?? []).map(\.text).joined(separator: "\n")
         case .listModes:
             let current = response.display?.resolution
             return table((response.modes ?? []).map { [current.map($0.isSameMode) == true ? "*" : "", modeText($0)] })

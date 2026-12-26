@@ -240,7 +240,18 @@ final class CrispControlServer {
         return await rotationOrVirtualDisplayReply(to: result, among: managedDisplays)
     }
 
+    private func checkupReply(for id: UInt32, among displays: [DisplayInfo]) -> Data {
+        guard let display = DisplayCheckupService.displays(in: displays).first(where: { $0.displayID == id }) else {
+            return CrispControlModel.encode(.failure("a checkup is for external monitors"))
+        }
+        return CrispControlModel.encode(CrispControlResponse(ok: true, checkup: DisplayCheckupService.findings(for: display).map {
+            CrispControlFinding(topic: $0.topic.rawValue, level: $0.level.rawValue, title: $0.title,
+                                detail: $0.detail, technical: $0.technical, fixable: $0.fix != nil)
+        }))
+    }
+
     private func rotationOrVirtualDisplayReply(to result: CrispControlResult, among displays: [DisplayInfo]) async -> Data {
+        if let id = result.checkupDisplayID { return checkupReply(for: id, among: displays) }
         if let change = result.rotationChange { return await rotate(change, among: displays) }
         if let change = result.modeChange { return await switchMode(change, among: displays) }
         if let change = result.volumeChange, let display = displays.first(where: { $0.displayID == change.displayID }) {

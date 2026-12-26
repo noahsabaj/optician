@@ -1,25 +1,4 @@
-# Crisp — convenience wrappers around the existing build scripts.
-#
-# Fast dev loop (Command Line Tools only, no Xcode):
-#   make dev        compile, swap the binary into /Applications/Crisp.app, relaunch
-#   make compile    compile the binary only (./Crisp-bin), no swap — quick build check
-#   make test       generate the Xcode project and run unit tests
-#   make check      lint + tests + x86_64 typecheck + localization keys, everything CI enforces: run before pushing
-#                   (auto-run on every push after: git config core.hooksPath .githooks)
-#
-# Distributable DMG:
-#   make build      signed universal (arm64 + x86_64) DMG via scripts/release.sh (dry run)
-#   make dmg        DMG via Xcode (scripts/build-dmg.sh; needs full Xcode + xcodegen)
-#   make release ARGS="vX.Y.Z notes.md --publish"   full release (see scripts/release.sh)
-#
-#   make clean      remove build artifacts
-#   make help       list targets (default)
-#
-# The dev target honours dev.sh's CRISP_APP override, e.g.:
-#   make dev CRISP_APP=/path/to/Crisp.app
-
-# Single source of truth for the version: project.yml (used to tag the dry-run DMG).
-VERSION := $(shell grep -E '^[[:space:]]*MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+# Optician: shortcuts for the build and check scripts. `make help` lists them.
 
 # Use Xcode.app's toolchain when installed, even if xcode-select still points at
 # the Command Line Tools: xcodebuild (test) and SwiftLint's SourceKit need it.
@@ -30,7 +9,6 @@ export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
 unexport SDKROOT
 endif
 
-# swiftc invocation kept in sync with dev.sh's compile step.
 SWIFT_SOURCES := Crisp/App/*.swift Crisp/Models/*.swift Crisp/Services/*.swift \
                  Crisp/Views/*.swift Crisp/Utilities/*.swift
 SWIFTC_FLAGS := -O -swift-version 6 -parse-as-library \
@@ -41,7 +19,7 @@ SWIFTC_FLAGS := -O -swift-version 6 -parse-as-library \
                 -Xlinker -undefined -Xlinker dynamic_lookup
 
 .DEFAULT_GOAL := help
-.PHONY: help dev compile test lint loc-check typecheck-x86 check build dmg release clean vendor
+.PHONY: help install compile test lint loc-check brand-check typecheck-x86 check build clean vendor
 
 # Sparkle framework, pinned + cached in vendor/ (needed to compile and to
 # generate the Xcode project's framework reference).
@@ -49,23 +27,21 @@ vendor:
 	@./scripts/fetch-sparkle.sh
 
 help:
-	@echo "Crisp — make targets:"
-	@echo "  make dev        compile + swap into /Applications/Crisp.app + relaunch (dev.sh)"
-	@echo "  make compile    compile ./Crisp-bin only, no swap (quick build check)"
-	@echo "  make test       generate the Xcode project and run unit tests"
-	@echo "  make check      lint + tests + x86_64 typecheck + localization keys, everything CI enforces"
-	@echo "  make build      signed universal DMG, needs Xcode (scripts/release.sh v$(VERSION))"
-	@echo "  make dmg        DMG via Xcode (scripts/build-dmg.sh)"
-	@echo "  make release ARGS=\"vX.Y.Z notes.md --publish\"   full release (scripts/release.sh)"
-	@echo "  make clean      remove build artifacts (Crisp-bin, build/, Crisp.dmg)"
+	@echo "make install    build Optician, put it in /Applications and open it (dev.sh)"
+	@echo "make build      build and sign build/Optician.app only"
+	@echo "make compile    compile the binary only, a quick build check"
+	@echo "make test       run the unit tests"
+	@echo "make check      lint, tests, x86_64 typecheck, localization and name checks: everything CI enforces"
+	@echo "make clean      remove build artifacts"
 
-dev:
+install:
 	./dev.sh
 
+build:
+	./dev.sh --no-install
+
 compile: vendor
-	@echo "==> Compiling Crisp $(VERSION) -> ./Crisp-bin"
 	swiftc $(SWIFTC_FLAGS) $(SWIFT_SOURCES) -o Crisp-bin
-	@echo "Done. ./Crisp-bin built (not swapped into the app; use 'make dev' for that)."
 
 # Warnings are errors here (the baseline is zero, issue #47), so a PR that
 # introduces one fails make check and CI. `make compile` stays permissive for
@@ -104,20 +80,14 @@ typecheck-x86: vendor
 		-parse-as-library -import-objc-header Crisp/Crisp-Bridging-Header.h \
 		-F vendor/Sparkle $(SWIFT_SOURCES)
 
-# Everything CI enforces (lint + build + tests + x86_64 slice + localization keys), locally.
-check: lint test typecheck-x86 loc-check
-	@echo "check passed: lint clean, tests green, x86_64 slice typechecks, localization keys complete"
+# What people read says Optician, also after a merge from Crisp.
+brand-check:
+	./scripts/brand-strings.py --check
 
-build:
-	./scripts/release.sh v$(VERSION)
-
-dmg:
-	./scripts/build-dmg.sh
-
-release:
-	./scripts/release.sh $(ARGS)
+# Everything CI enforces, locally.
+check: lint brand-check test typecheck-x86 loc-check
+	@echo "check passed"
 
 clean:
-	rm -f Crisp-bin Crisp.dmg
+	rm -f Crisp-bin
 	rm -rf build
-	@echo "Cleaned: Crisp-bin, Crisp.dmg, build/"

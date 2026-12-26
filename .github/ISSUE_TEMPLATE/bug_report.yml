@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Crisp is broken or not working as expected
+description: Something in Optician is broken or not working as expected
 labels: [bug]
 body:
   - type: markdown
@@ -7,7 +7,6 @@ body:
       value: |
         Please write in English if you can (translation tools are fine).
         Display bugs are almost impossible to act on without the setup details below, so please fill in every field.
-        Great example reports: [#21](https://github.com/didriksg/Crisp/issues/21), [#12](https://github.com/didriksg/Crisp/issues/12).
   - type: textarea
     id: what-happened
     attributes:
@@ -23,7 +22,7 @@ body:
       description: Numbered steps that make it happen. Start from a clean state.
       placeholder: |
         1. Connect the external monitor over HDMI
-        2. Open Crisp and expand the display
+        2. Open Optician and expand the display
         3. Turn on Smooth scaling and enter the password
         4. ...
     validations:
@@ -31,7 +30,7 @@ body:
   - type: input
     id: crisp-version
     attributes:
-      label: Crisp version
+      label: Optician version
       placeholder: "e.g. 1.3.0"
     validations:
       required: true
@@ -67,7 +66,7 @@ body:
   - type: textarea
     id: crisp-log
     attributes:
-      label: Crisp log
+      label: Optician log
       description: |
         For anything about brightness, volume, DDC, or the brightness keys, this is the most useful thing you can attach. Reproduce the problem first, then run this in Terminal and drag the file it creates into this field:
         `log show --last 30m --predicate 'subsystem == "com.crisp.app"' --style compact > ~/Desktop/crisp-log.txt`

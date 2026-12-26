@@ -14,6 +14,9 @@ final class UpdateService: NSObject, ObservableObject {
     @Published var hasUpdate: Bool = false
     @Published var latestVersion: String? = nil
 
+    /// Optician has no update feed yet, and Sparkle complains out loud without one.
+    let isAvailable = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil
+
     // lazy so `self` can be the user-driver delegate; touched in init so the updater
     // starts at launch, not on first access.
     private lazy var updaterController = SPUStandardUpdaterController(
@@ -21,7 +24,7 @@ final class UpdateService: NSObject, ObservableObject {
 
     private override init() {
         super.init()
-        _ = updaterController
+        if isAvailable { _ = updaterController }
     }
 
     // MARK: - Install
@@ -29,6 +32,7 @@ final class UpdateService: NSObject, ObservableObject {
     /// The panel is a non-activating NSPanel, so without an explicit activate macOS 14's cooperative
     /// activation leaves Sparkle's window behind the frontmost app.
     func installUpdate() {
+        guard isAvailable else { return }
         NSApp.activate()
         updaterController.checkForUpdates(nil)
     }

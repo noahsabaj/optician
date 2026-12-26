@@ -17,12 +17,7 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
     private let defaults = UserDefaults.standard
     private let supportDir: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("Crisp", isDirectory: true)
-        let legacy = base.appendingPathComponent("FreeDisplay", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: dir.path),
-           FileManager.default.fileExists(atPath: legacy.path) {
-            try? FileManager.default.moveItem(at: legacy, to: dir)
-        }
+        let dir = base.appendingPathComponent("Optician", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()

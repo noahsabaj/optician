@@ -1,5 +1,11 @@
 # Acknowledgments
 
+## Crisp
+
+Optician is a fork of [Crisp](https://github.com/didriksg/Crisp) by Didrik Galteland, taken at commit 4f143e9 (25 December 2026) and released under the MIT License. Most of this code is Crisp's. The license text with its copyright line is in [LICENSE](LICENSE). Everything below is Crisp's own list.
+
+[dusk-macos](https://github.com/fortemoh/dusk-macos) and [ForceRGB](https://github.com/mattymannnn/ForceRGB), both MIT, showed how WindowServer's signal format calls are used. No code was copied from them.
+
 ## FreeDisplay
 
 Crisp began as a fork of [FreeDisplay](https://github.com/huberdf/FreeDisplay)

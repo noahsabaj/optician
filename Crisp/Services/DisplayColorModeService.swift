@@ -25,18 +25,51 @@ final class DisplayColorModeService {
 
     private var applyingUUIDs: Set<String> = []
 
-    /// Persist only a verified selection. Explicitly selecting the current mode also opts in.
-    func selectMode(_ mode: DisplayColorMode, for display: DisplayInfo) async -> DisplayColorModeSnapshot? {
-        guard isCurrentDisplay(display), !applyingUUIDs.contains(display.displayUUID) else { return nil }
+    /// Shows `mode` and keeps it only if the user says so (DisplayTrial). macOS saves a kept format itself; the
+    /// record here covers display arrangements it was not chosen in. Picking the mode in use also opts in.
+    func tryMode(_ mode: DisplayColorMode, for display: DisplayInfo) async -> DisplayTrialOutcome {
+        let id = display.displayID
+        guard isCurrentDisplay(display), !applyingUUIDs.contains(display.displayUUID),
+              let context = modeContext(for: id),
+              context.compatibleModes.contains(where: { $0.mode.id == mode.id }) else { return .failed }
+        // Held for the whole trial, or a display change would put the saved mode back under it.
         applyingUUIDs.insert(display.displayUUID)
         defer { applyingUUIDs.remove(display.displayUUID) }
-        let saved = SavedColorMode(mode, timing: currentTiming(for: display.displayID))
-        guard let data = try? JSONEncoder().encode(saved),
-              let context = modeContext(for: display.displayID),
-              let target = context.compatibleModes.first(where: { $0.mode.id == mode.id && saved.matches($0.mode) }),
-              let snapshot = await applyMode(target, in: context, for: display.displayID) else { return nil }
-        UserDefaults.standard.set(data, forKey: Self.preferenceKey(for: display.displayUUID))
-        return snapshot
+        var outcome = DisplayTrialOutcome.kept
+        if mode.id != context.current.id {
+            outcome = await trial(of: mode, from: context.current, on: id).run { await KeepPicturePrompt.ask(on: id) }
+        }
+        if outcome == .kept, let data = try? JSONEncoder().encode(SavedColorMode(mode, timing: currentTiming(for: id))) {
+            UserDefaults.standard.set(data, forKey: Self.preferenceKey(for: display.displayUUID))
+        }
+        NotificationCenter.default.post(name: .crispDisplayColorModeNeedsRefresh, object: nil)
+        return outcome
+    }
+
+    private func trial(of mode: DisplayColorMode, from old: DisplayColorMode, on id: CGDirectDisplayID) -> DisplayTrial {
+        if let from = DisplayLinkService.formats(for: id)?.current, let to = linkFormat(for: mode, on: id) {
+            return DisplayTrial(
+                apply: { await DisplayLinkService.set(to, on: id, scope: .forAppOnly) },
+                keep: { await DisplayLinkService.set(to, on: id, scope: .permanently) },
+                goBack: { _ = DisplayLinkService.apply(from, to: id, scope: .forSession) })
+        }
+        // A macOS without those calls: CADisplay on the main actor, with no undo if the app dies.
+        return DisplayTrial(
+            apply: { await self.applyMode(id: mode.id, on: id) },
+            keep: { true },
+            goBack: { Task { @MainActor in _ = await self.applyMode(id: old.id, on: id) } })
+    }
+
+    /// nil unless exactly one offered format is `mode`.
+    private func linkFormat(for mode: DisplayColorMode, on displayID: CGDirectDisplayID) -> DisplayLinkFormat? {
+        let matches = DisplayLinkService.formats(for: displayID)?.offered.filter { $0.matches(mode) } ?? []
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    private func applyMode(id: UInt64, on displayID: CGDirectDisplayID) async -> Bool {
+        guard let context = modeContext(for: displayID),
+              let target = context.compatibleModes.first(where: { $0.mode.id == id }) else { return false }
+        return await applyMode(target, in: context, for: displayID) != nil
     }
 
     func hasSavedMode(for display: DisplayInfo) -> Bool {
@@ -154,7 +187,8 @@ final class DisplayColorModeService {
         )
     }
 
-    /// setCurrentMode: is void. Confirm the requested mode from refreshed CADisplay data,
+    /// For a mode the user already kept, or macOS's own choice. Through WindowServer, so macOS saves it;
+    /// setCurrentMode: is the fallback, and void. Either way confirm the mode from refreshed CADisplay data,
     /// allowing its asynchronous update to settle before persisting or updating the checkmark.
     private func applyMode(
         _ target: (object: NSObject, mode: DisplayColorMode),
@@ -164,12 +198,16 @@ final class DisplayColorModeService {
         if target.mode.id == context.current.id {
             return DisplayColorModeSnapshot(current: context.current, compatibleModes: context.compatibleModes.map { $0.mode })
         }
-        let selector = NSSelectorFromString("setCurrentMode:")
-        guard let klass = object_getClass(context.display),
-              let method = class_getInstanceMethod(klass, selector) else { return nil }
-        typealias SetCurrentMode = @convention(c) (AnyObject, Selector, AnyObject) -> Void
-        let implementation = unsafeBitCast(method_getImplementation(method), to: SetCurrentMode.self)
-        implementation(context.display, selector, target.object)
+        if let format = linkFormat(for: target.mode, on: displayID) {
+            guard await DisplayLinkService.set(format, on: displayID, scope: .permanently) else { return nil }
+        } else {
+            let selector = NSSelectorFromString("setCurrentMode:")
+            guard let klass = object_getClass(context.display),
+                  let method = class_getInstanceMethod(klass, selector) else { return nil }
+            typealias SetCurrentMode = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+            let implementation = unsafeBitCast(method_getImplementation(method), to: SetCurrentMode.self)
+            implementation(context.display, selector, target.object)
+        }
         for attempt in 0...20 {
             if let snapshot = snapshot(for: displayID), snapshot.current.id == target.mode.id,
                SavedColorMode(target.mode, timing: nil).matches(snapshot.current) {

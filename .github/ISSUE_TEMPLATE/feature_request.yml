@@ -1,12 +1,12 @@
 name: Feature request
-description: Suggest an improvement or new capability for Crisp
+description: Suggest an improvement or new capability for Optician
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
       label: What problem are you hitting
-      description: The situation where Crisp falls short, rather than the solution itself.
+      description: The situation where Optician falls short, rather than the solution itself.
       placeholder: "Example: my keyboard has no brightness keys, so I have to open the panel every time I want to dim the monitor."
     validations:
       required: true

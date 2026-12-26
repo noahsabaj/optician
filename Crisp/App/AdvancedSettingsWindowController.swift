@@ -9,6 +9,7 @@ import SwiftUI
 @MainActor
 final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelegate {
     static let virtualDisplaysTab = "display.2"
+    static let checkupTab = "eyeglasses"
     static let contentWidth: CGFloat = 520
     private let displayManager: DisplayManager
     private var displaysWatch: AnyCancellable?
@@ -48,6 +49,7 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
         // showing, so switching felt different each time.
         tabs.transitionOptions = []
         tabs.onSelect = { [weak self] in self?.fit() }
+        tabs.addTabViewItem(tab(CheckupTab(), label: String(localized: "Checkup"), symbol: Self.checkupTab))
         tabs.addTabViewItem(tab(AdvancedGeneralTab(), label: String(localized: "General"), symbol: "gearshape"))
         tabs.addTabViewItem(tab(AdvancedKeyboardTab(), label: String(localized: "Keyboard"), symbol: "keyboard"))
         tabs.addTabViewItem(tab(AdvancedVirtualDisplaysTab(), label: String(localized: "Virtual Displays"),
@@ -59,7 +61,7 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
                 guard let tabs else { return }
                 let show = !advancedSettingsDisplays(displays).isEmpty
                 let shown = tabs.tabViewItems.contains(displaysTab)
-                if show, !shown { tabs.insertTabViewItem(displaysTab, at: min(2, tabs.tabViewItems.count)) }  // after Keyboard
+                if show, !shown { tabs.insertTabViewItem(displaysTab, at: min(3, tabs.tabViewItems.count)) }  // after Keyboard
                 if !show, shown { tabs.removeTabViewItem(displaysTab) }
             }
         }

@@ -329,58 +329,6 @@ struct SettingSwitchRow: View {
     }
 }
 
-// MARK: - SupportRow
-
-/// Optional "buy me a coffee" link, styled as a normal menu row. Never a popup or launch-time nag.
-struct SupportRow: View {
-    // Owned by the parent so its panel-close handler can collapse it.
-    @Binding var expanded: Bool
-
-    // Shared with Advanced Settings > About.
-    static let kofi = "https://ko-fi.com/didriksg"
-    static let afdian = "https://ifdian.net/a/didriksg"
-    static let github = "https://github.com/sponsors/didriksg"
-
-    /// Payment region can't be detected in a sideloaded app, so the submenu lists every link and this only
-    /// orders them: mainland China prefers Afdian (WeChat/Alipay) over Ko-fi/GitHub.
-    static var prefersChinese: Bool {
-        Locale.current.region?.identifier == "CN"
-            || Bundle.main.preferredLocalizations.first?.hasPrefix("zh-Hans") == true
-    }
-
-    /// Drop "(Afdian)" when the UI language is Chinese (not region).
-    static var afdianTitle: String {
-        Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
-            ? "爱发电" : "爱发电 (Afdian)"
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ExpandableRow(
-                icon: "heart.fill",
-                iconColor: .pink,
-                label: "Support Crisp",
-                isExpanded: $expanded
-            )
-
-            // Always laid out so the curtain glides open with the panel spring.
-            VStack(spacing: 0) {
-                if Self.prefersChinese {
-                    SupportLinkRow(title: Self.afdianTitle, url: Self.afdian)
-                    SupportLinkRow(title: "Ko-fi", url: Self.kofi)
-                    SupportLinkRow(title: "GitHub Sponsors", url: Self.github)
-                } else {
-                    SupportLinkRow(title: "Ko-fi", url: Self.kofi)
-                    SupportLinkRow(title: "GitHub Sponsors", url: Self.github)
-                    SupportLinkRow(title: Self.afdianTitle, url: Self.afdian)
-                }
-            }
-            .padding(.leading, 8)
-            .curtainReveal(expanded)
-        }
-    }
-}
-
 /// Opens the Advanced Settings window (docs/DESIGN.md). An action, not a disclosure, so no chevron.
 private struct AdvancedSettingsRow: View {
     let action: () -> Void
@@ -407,47 +355,10 @@ private struct AdvancedSettingsRow: View {
     }
 }
 
-/// External-link row in the Support submenu. Brand names are verbatim: never localized or number-grouped.
-private struct SupportLinkRow: View {
-    let title: String
-    let url: String
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack {
-            Text(verbatim: title)
-                .font(.body)
-            Spacer()
-            Image(systemName: "arrow.up.forward")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: open)
-        .onHover { hovering in
-            isHovered = hovering
-            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-        }
-        .rowButton(open)
-        .accessibilityLabel(Text(verbatim: title))
-    }
-
-    private func open() {
-        guard let link = URL(string: url) else { return }
-        NSWorkspace.shared.open(link)
-    }
-}
-
 // MARK: - SettingsView
 
 struct SettingsView: View {
     @ObservedObject private var settings = SettingsService.shared
-    // Stays mounted across panel opens, so reset expansion state explicitly on close.
-    @State private var showSupport = false
     // Key access isn't observable; re-read on every open or the section shows stale state after a grant in
     // System Settings.
     @State private var keyAccess = BrightnessKeyService.shared.access
@@ -632,9 +543,6 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.secondaryReadable)
                 .padding(.horizontal, 12)
-
-            // Tucked next to the version stamp; no popup, no launch nag.
-            SupportRow(expanded: $showSupport)
         }
         .padding(.vertical, 6)
         .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in
@@ -643,9 +551,6 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // Also refresh on reactivate, so the notice goes away after a grant.
             keyAccess = BrightnessKeyService.shared.access
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidClose)) { _ in
-            showSupport = false
         }
     }
 }

@@ -73,16 +73,22 @@
     },
     "%@ (Crisp)" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (Optician)"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@（Crisp）"
+            "value" : "%@（Optician）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@（Crisp）"
+            "value" : "%@（Optician）"
           }
         }
       }
@@ -527,16 +533,22 @@
     },
     "Copies versions, displays and the last 30 minutes of Crisp's log to the clipboard, for a bug report." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copies versions, displays and the last 30 minutes of Optician's log to the clipboard, for a bug report."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将版本、显示器信息和 Crisp 最近 30 分钟的日志拷贝到剪贴板，用于提交问题报告。"
+            "value" : "将版本、显示器信息和 Optician 最近 30 分钟的日志拷贝到剪贴板，用于提交问题报告。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將版本、顯示器資訊和 Crisp 最近 30 分鐘的記錄拷貝到剪貼簿，用於回報問題。"
+            "value" : "將版本、顯示器資訊和 Optician 最近 30 分鐘的記錄拷貝到剪貼簿，用於回報問題。"
           }
         }
       }
@@ -575,48 +587,44 @@
     },
     "Crisp could not read which input this Mac is on. Choose it once in the menu." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician could not read which input this Mac is on. Choose it once in the menu."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 无法读取这台 Mac 使用的输入源。请在菜单中选择一次。"
+            "value" : "Optician 无法读取这台 Mac 使用的输入源。请在菜单中选择一次。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 無法讀取這台 Mac 使用的輸入來源。請在選單中選擇一次。"
+            "value" : "Optician 無法讀取這台 Mac 使用的輸入來源。請在選單中選擇一次。"
           }
         }
       }
     },
     "Crisp could not read which input this Mac is on. Choose it once." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician could not read which input this Mac is on. Choose it once."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 无法读取这台 Mac 使用的输入源。请选择一次。"
+            "value" : "Optician 无法读取这台 Mac 使用的输入源。请选择一次。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 無法讀取這台 Mac 使用的輸入來源。請選擇一次。"
-          }
-        }
-      }
-    },
-    "Crisp is free. Donations keep it signed and notarized:" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crisp 完全免费。赞助用于让它保持签名和公证："
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crisp 完全免費。贊助讓它保持簽署和公證："
+            "value" : "Optician 無法讀取這台 Mac 使用的輸入來源。請選擇一次。"
           }
         }
       }
@@ -681,22 +689,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "完成"
-          }
-        }
-      }
-    },
-    "Every display control macOS hides, in one menu bar panel." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 藏起来的显示器控制，都装进这一个菜单栏面板。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 藏起來的顯示器控制，都裝進這一個選單列面板。"
           }
         }
       }
@@ -1430,16 +1422,22 @@
     },
     "Applies a preset saved in Crisp, the same as clicking it in the menu." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies a preset saved in Optician, the same as clicking it in the menu."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "应用在 Crisp 中保存的预设，与在菜单中点按它的效果相同。"
+            "value" : "应用在 Optician 中保存的预设，与在菜单中点按它的效果相同。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "套用在 Crisp 中儲存的預設組，與在選單中按一下它的效果相同。"
+            "value" : "套用在 Optician 中儲存的預設組，與在選單中按一下它的效果相同。"
           }
         }
       }
@@ -1462,16 +1460,22 @@
     },
     "Apply Crisp Preset" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply Optician Preset"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "应用 Crisp 预设"
+            "value" : "应用 Optician 预设"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "套用 Crisp 預設組"
+            "value" : "套用 Optician 預設組"
           }
         }
       }
@@ -1788,16 +1792,22 @@
     },
     "1. Click +, then choose Crisp under Recently Requested." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Click +, then choose Optician under Recently Requested."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1. 点按 +，然后在“最近请求”下选取 Crisp。"
+            "value" : "1. 点按 +，然后在“最近请求”下选取 Optician。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1. 按一下 +，然後在「最近要求」下方選擇 Crisp。"
+            "value" : "1. 按一下 +，然後在「最近要求」下方選擇 Optician。"
           }
         }
       }
@@ -1852,16 +1862,22 @@
     },
     "Crisp was added with Choose Apps, which cannot reach the keys. In System & App Protection Override, remove Crisp with −, then add it again with Override System Protections." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician was added with Choose Apps, which cannot reach the keys. In System & App Protection Override, remove Optician with −, then add it again with Override System Protections."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 是通过“选取App”添加的，无法接收这些按键。请在“系统与App保护覆盖”中用 − 移除 Crisp，然后通过“覆盖系统保护”重新添加。"
+            "value" : "Optician 是通过“选取App”添加的，无法接收这些按键。请在“系统与App保护覆盖”中用 − 移除 Optician，然后通过“覆盖系统保护”重新添加。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 是透過「選擇App」加入的，無法接收這些按鍵。請在「覆蓋系統與App防護」中以 − 移除 Crisp，然後透過「覆蓋系統防護」重新加入。"
+            "value" : "Optician 是透過「選擇App」加入的，無法接收這些按鍵。請在「覆蓋系統與App防護」中以 − 移除 Optician，然後透過「覆蓋系統防護」重新加入。"
           }
         }
       }
@@ -2305,83 +2321,121 @@
     },
     "Crisp Display" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician Display"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 显示器"
+            "value" : "Optician 显示器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 顯示器"
+            "value" : "Optician 顯示器"
           }
         }
       }
     },
     "Crisp is still starting. Try again." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician is still starting. Try again."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 仍在启动中，请重试。"
+            "value" : "Optician 仍在启动中，请重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 仍在啟動中，請再試一次。"
+            "value" : "Optician 仍在啟動中，請再試一次。"
           }
         }
       }
     },
     "Crisp Preset" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician Preset"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 预设"
+            "value" : "Optician 预设"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 預設組"
+            "value" : "Optician 預設組"
           }
         }
       }
     },
     "Crisp refused: %@" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician refused: %@"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 拒绝了请求：%@"
+            "value" : "Optician 拒绝了请求：%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 拒絕了要求：%@"
+            "value" : "Optician 拒絕了要求：%@"
           }
         }
       }
     },
     "Crisp v%@" : {
-      "shouldTranslate" : false
+      "shouldTranslate" : false,
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician v%@"
+          }
+        }
+      }
     },
     "Crisp Virtual" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician Virtual"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 虚拟显示器"
+            "value" : "Optician 虚拟显示器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 虛擬顯示器"
+            "value" : "Optician 虛擬顯示器"
           }
         }
       }
@@ -3521,16 +3575,22 @@
     },
     "Crisp works from the menu bar, one click from your displays." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optician works from the menu bar, one click from your displays."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 在菜单栏中使用，一键即可调整显示器。"
+            "value" : "Optician 在菜单栏中使用，一键即可调整显示器。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Crisp 在選單列中使用，按一下即可調整顯示器。"
+            "value" : "Optician 在選單列中使用，按一下即可調整顯示器。"
           }
         }
       }
@@ -3617,16 +3677,22 @@
     },
     "Brightness, volume and input over the cable. Turn off if this display blanks or drops out when Crisp starts, as it can behind some USB-C hubs." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brightness, volume and input over the cable. Turn off if this display blanks or drops out when Optician starts, as it can behind some USB-C hubs."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通过线缆控制亮度、音量和输入源。如果 Crisp 启动时此显示器黑屏或断开（某些 USB-C 扩展坞会这样），请关闭此项。"
+            "value" : "通过线缆控制亮度、音量和输入源。如果 Optician 启动时此显示器黑屏或断开（某些 USB-C 扩展坞会这样），请关闭此项。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "透過連接線控制亮度、音量和輸入來源。如果 Crisp 啟動時此顯示器黑畫面或中斷連線（某些 USB-C 集線器會這樣），請關閉此項目。"
+            "value" : "透過連接線控制亮度、音量和輸入來源。如果 Optician 啟動時此顯示器黑畫面或中斷連線（某些 USB-C 集線器會這樣），請關閉此項目。"
           }
         }
       }
@@ -3713,16 +3779,22 @@
     },
     "Links crispctl into /usr/local/bin" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Links opticianctl into /usr/local/bin"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 crispctl 链接到 /usr/local/bin"
+            "value" : "将 opticianctl 链接到 /usr/local/bin"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將 crispctl 連結到 /usr/local/bin"
+            "value" : "將 opticianctl 連結到 /usr/local/bin"
           }
         }
       }
@@ -4287,16 +4359,22 @@
     },
     "Puts a display that Crisp disconnected back in the layout." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puts a display that Optician disconnected back in the layout."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 Crisp 断开的显示器放回排列中。"
+            "value" : "将 Optician 断开的显示器放回排列中。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將 Crisp 中斷連線的顯示器放回排列中。"
+            "value" : "將 Optician 中斷連線的顯示器放回排列中。"
           }
         }
       }
@@ -4336,16 +4414,22 @@
     },
     "Quit Crisp" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Optician"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "退出 Crisp"
+            "value" : "退出 Optician"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "結束 Crisp"
+            "value" : "結束 Optician"
           }
         }
       }
@@ -5818,6 +5902,598 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "黃色"
+          }
+        }
+      }
+    },
+    "Keep this picture?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留此画面？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要保留此畫面嗎？"
+          }
+        }
+      }
+    },
+    "Going back in %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@后恢复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@後恢復"
+          }
+        }
+      }
+    },
+    "Go Back" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復"
+          }
+        }
+      }
+    },
+    "Checkup" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查"
+          }
+        }
+      }
+    },
+    "Try It" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试一试"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試試看"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還原"
+          }
+        }
+      }
+    },
+    "All good" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一切正常"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一切正常"
+          }
+        }
+      }
+    },
+    "1 suggestion" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 条建议"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 項建議"
+          }
+        }
+      }
+    },
+    "%lld suggestions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 条建议"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 項建議"
+          }
+        }
+      }
+    },
+    "Connect a monitor to check it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接显示器后即可检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接顯示器後即可檢查。"
+          }
+        }
+      }
+    },
+    "The monitor did not take the change." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示器未接受此更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示器未接受此變更。"
+          }
+        }
+      }
+    },
+    "Colored text may look smeared" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "彩色文字可能显得模糊"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "彩色文字可能顯得模糊"
+          }
+        }
+      }
+    },
+    "To save room on the cable, the signal leaves out color detail. A complete signal is available." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为节省线缆带宽，信号省略了部分色彩细节。可以改用完整的信号。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為節省線材頻寬，訊號省略了部分色彩細節。可以改用完整的訊號。"
+          }
+        }
+      }
+    },
+    "The color signal could be more exact" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色彩信号可以更精确"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色彩訊號可以更精確"
+          }
+        }
+      }
+    },
+    "macOS chose a signal made for TVs. This monitor also takes the one made for computers. The difference can be too small to see." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 选择了为电视设计的信号。此显示器也支持为电脑设计的信号。差别可能小到看不出来。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 選擇了為電視設計的訊號。此顯示器也支援為電腦設計的訊號。差異可能小到看不出來。"
+          }
+        }
+      }
+    },
+    "The color signal is exact" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色彩信号精确"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "色彩訊號精確"
+          }
+        }
+      }
+    },
+    "This is the best color signal on offer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是可用的最佳色彩信号"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這是可用的最佳色彩訊號"
+          }
+        }
+      }
+    },
+    "Text is sharp" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字清晰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字清晰"
+          }
+        }
+      }
+    },
+    "The picture is blurrier than it needs to be" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面比应有的更模糊"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "畫面比應有的更模糊"
+          }
+        }
+      }
+    },
+    "The Mac is sending fewer pixels than this monitor has." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 发送的像素少于此显示器的像素。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 傳送的像素少於此顯示器的像素。"
+          }
+        }
+      }
+    },
+    "Text could be sharper" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字可以更清晰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字可以更清晰"
+          }
+        }
+      }
+    },
+    "This monitor has enough pixels for Retina text, but it is turned off." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此显示器的像素足以显示 Retina 文字，但该功能已关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此顯示器的像素足以顯示 Retina 文字，但該功能已關閉。"
+          }
+        }
+      }
+    },
+    "The picture is as sharp as this monitor allows" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面已达到此显示器的最高清晰度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "畫面已達到此顯示器的最高清晰度"
+          }
+        }
+      }
+    },
+    "There is room for more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕还能容纳更多内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕還能容納更多內容"
+          }
+        }
+      }
+    },
+    "Text and windows are larger than usual on a screen this size. %@ fits %lld%% more." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对于这种尺寸的屏幕，文字和窗口偏大。%1$@ 可多容纳 %2$lld%% 的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以這種尺寸的螢幕來說，文字和視窗偏大。%1$@ 可多容納 %2$lld%% 的內容。"
+          }
+        }
+      }
+    },
+    "Text and windows are larger than usual on a screen this size. %@ fits %lld%% more. Text gets slightly softer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对于这种尺寸的屏幕，文字和窗口偏大。%1$@ 可多容纳 %2$lld%% 的内容，文字会略微变柔和。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以這種尺寸的螢幕來說，文字和視窗偏大。%1$@ 可多容納 %2$lld%% 的內容，文字會略微變柔和。"
+          }
+        }
+      }
+    },
+    "Everything is rather small" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有内容都偏小"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有內容都偏小"
+          }
+        }
+      }
+    },
+    "%@ makes text and windows %lld%% larger." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 可将文字和窗口放大 %2$lld%%。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 可將文字和視窗放大 %2$lld%%。"
+          }
+        }
+      }
+    },
+    "Text is a comfortable size" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字大小适中"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字大小適中"
+          }
+        }
+      }
+    },
+    "Movement could be smoother" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面运动可以更流畅"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "畫面動態可以更流暢"
+          }
+        }
+      }
+    },
+    "This monitor can run at %@. It is set to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此显示器最高可达 %1$@，目前设为 %2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此顯示器最高可達 %1$@，目前設為 %2$@。"
+          }
+        }
+      }
+    },
+    "The refresh rate is at its highest" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新率已是最高"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新頻率已是最高"
+          }
+        }
+      }
+    },
+    "Brightness control works" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度控制正常"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "亮度控制正常"
+          }
+        }
+      }
+    },
+    "This monitor ignores brightness commands" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此显示器不响应亮度指令"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此顯示器不回應亮度指令"
+          }
+        }
+      }
+    },
+    "The picture is dimmed instead of the backlight. Another cable or port may help, or turning on DDC/CI in the monitor's own menu." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前调暗的是画面而不是背光。换一根线缆或接口，或在显示器自己的菜单中开启 DDC/CI，可能会有帮助。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前調暗的是畫面而不是背光。換一條線材或連接埠，或在顯示器自己的選單中開啟 DDC/CI，可能會有幫助。"
+          }
+        }
+      }
+    },
+    "Built on Crisp by Didrik Galteland, who did most of the work." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基于 Didrik Galteland 的 Crisp 开发，大部分工作出自他手。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以 Didrik Galteland 的 Crisp 為基礎開發，大部分工作出自他手。"
+          }
+        }
+      }
+    },
+    "Tells you what is wrong with your picture, and fixes it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "告诉你画面哪里不对，并帮你修好。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "告訴你畫面哪裡不對，並幫你修好。"
           }
         }
       }

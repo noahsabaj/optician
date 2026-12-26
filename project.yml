@@ -25,15 +25,18 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.crisp.app
+        PRODUCT_NAME: Optician
+        # The code keeps its upstream names, so changes from Crisp merge without conflicts.
+        PRODUCT_MODULE_NAME: Crisp
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.noahsabaj.optician
         # Without an explicit MARKETING_VERSION the generated Info.plist omits
         # CFBundleShortVersionString and the app self-reports 1.0.0 forever,
         # which keeps the update banner visible even on the latest release.
-        MARKETING_VERSION: "1.8.2"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_KEY_LSUIElement: true
-        INFOPLIST_KEY_NSHumanReadableCopyright: "Crisp - Free & Open Source"
-        INFOPLIST_KEY_NSAppleEventsUsageDescription: "Crisp uses System Events to switch Dark Mode with the system's animated transition."
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Optician, based on Crisp. Free and open source."
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: "Optician uses System Events to switch Dark Mode with the system's animated transition."
         SWIFT_VERSION: "6.0"
         CODE_SIGN_ENTITLEMENTS: Crisp/Crisp.entitlements
         ENABLE_HARDENED_RUNTIME: YES
@@ -60,7 +63,8 @@ targets:
       - path: Crisp/Models/BrightnessKeySteps.swift
     settings:
       base:
-        PRODUCT_NAME: crispctl
+        PRODUCT_NAME: opticianctl
+        PRODUCT_MODULE_NAME: crispctl
         SWIFT_VERSION: "6.0"
   CrispTests:
     type: bundle.unit-test
@@ -69,6 +73,9 @@ targets:
     sources:
       - path: CrispTests
       - path: Crisp/Models/DisplayColorMode.swift
+      - path: Crisp/Models/DisplayLinkFormat.swift
+      - path: Crisp/Models/DisplayTrial.swift
+      - path: Crisp/Models/DisplayCheckup.swift
       - path: Crisp/Models/DisplayModeGeometry.swift
       - path: Crisp/Models/DisplayModeCommitScope.swift
       - path: Crisp/Models/DDCServiceMatcher.swift

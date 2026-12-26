@@ -1,13 +1,13 @@
 import Foundation
 import os
 
-/// Puts the bundled crispctl (Contents/MacOS/crispctl) on the PATH via a symlink into
+/// Puts the bundled opticianctl (Contents/MacOS/opticianctl) on the PATH via a symlink into
 /// /usr/local/bin, behind the same admin prompt as the HiDPI override (root-owned dir).
 @MainActor
 enum CrispctlInstaller {
     private static let log = Logger(subsystem: "com.crisp.app", category: "app")
-    static let linkPath = "/usr/local/bin/crispctl"
-    static let bundledPath = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/crispctl").path
+    static let linkPath = "/usr/local/bin/opticianctl"
+    static let bundledPath = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/opticianctl").path
 
     /// False on a dev build (dev.sh swaps only the binary) and while translocated from a DMG or Downloads,
     /// where a link to the temporary mount would dangle.

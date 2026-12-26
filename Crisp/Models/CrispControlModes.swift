@@ -2,6 +2,11 @@ import Foundation
 
 // crispctl's volume and display mode commands. A file of its own: CrispControlModel.swift is at the lint length limit.
 
+/// The shared text still says Crisp, so that it merges with upstream; people read it through this.
+func branded(_ text: String) -> String {
+    text.replacingOccurrences(of: "crispctl", with: "opticianctl").replacingOccurrences(of: "Crisp", with: "Optician")
+}
+
 /// `index` is the mode's place in the list the server gave the model, the one `display mode list` prints.
 struct CrispControlModeChange: Equatable {
     let displayID: UInt32
@@ -11,6 +16,19 @@ struct CrispControlModeChange: Equatable {
 struct CrispControlVolumeChange: Equatable {
     let displayID: UInt32
     let percent: Double?
+}
+/// One line of a checkup. `level` is problem, idea or good; `fixable` means the app has a Try It button for it.
+struct CrispControlFinding: Codable, Equatable {
+    let topic: String
+    let level: String
+    let title: String
+    let detail: String?
+    let technical: String?
+    let fixable: Bool
+
+    var text: String {
+        ([level.uppercased() + "  " + title] + [detail, technical].compactMap { $0 }.map { "         " + $0 }).joined(separator: "\n")
+    }
 }
 extension CrispControlResolution {
     /// The current mode can report 59.94 Hz where the list has 60.
@@ -40,6 +58,10 @@ extension CrispControlModel {
         switch request.command {
         case .getRotation, .setRotation: return handleRotation(request, displays: displays, rotation: rotation)
         case .getVolume, .setVolume, .setMute: return handleVolume(request, displays: displays)
+        case .checkup:
+            let (found, refusal) = connectedTarget(of: request, in: displays)
+            guard let display = found else { return refusal ?? refused("display not found") }
+            return .init(.success(display: display), nil, nil, nil, checkupDisplayID: display.id)
         default: return handleMode(request, displays: displays, modes: modes)
         }
     }
@@ -127,6 +149,9 @@ extension CrispControlCLIModel {
     }
 
     private static func modeRequest(_ arguments: [String]) -> CrispControlRequest? {
+        if arguments.count == 3, arguments[0...1] == ["display", "checkup"], !arguments[2].isEmpty {
+            return .init(command: .checkup, selector: arguments[2])
+        }
         guard arguments.count >= 4, arguments[0...1] == ["display", "mode"], !arguments[3].isEmpty else { return nil }
         switch (arguments[2], arguments.count) {
         case ("list", 4): return .init(command: .listModes, selector: arguments[3])
@@ -157,6 +182,13 @@ extension CrispControlCLIModel {
     }
 
     static let volumeAndModeEntries: [Entry] = [
+        Entry(group: .display, usage: "display checkup <display>", summary: "Say what could look better, and what is fine", detail: """
+            The Checkup tab in Advanced Settings, as text. Each finding carries topic
+            (color, sharpness, size, motion or brightness), level (problem, idea or
+            good), title, detail, technical, and fixable, which is true when the tab
+            has a button for it. It only reads: fixes are tried from the app, where
+            they undo themselves unless they are kept. External displays only.
+            """),
         Entry(group: .display, usage: "display mode list <display>", summary: "List a display's modes", detail: """
             The sizes and refresh rates of the Resolution list in the menu, one per line,
             with * at the current one. The sizes of the Smooth Scaling slider that need

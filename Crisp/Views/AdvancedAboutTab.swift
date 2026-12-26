@@ -2,14 +2,14 @@ import AppKit
 import OSLog
 import SwiftUI
 
-/// Advanced Settings > About: version, update check, debug report, and the donation links (the panel's
-/// Support row has the same).
+/// Advanced Settings > About: version, debug report, and whose work this stands on.
 struct AdvancedAboutTab: View {
     @EnvironmentObject var displayManager: DisplayManager
     @State private var copying = false
     @State private var copied = false
 
-    private static let repo = "https://github.com/didriksg/Crisp"
+    private static let repo = "https://github.com/noahsabaj/optician"
+    private static let crisp = "https://github.com/didriksg/Crisp"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,20 +17,22 @@ struct AdvancedAboutTab: View {
                 .resizable()
                 .frame(width: 80, height: 80)
                 .accessibilityHidden(true)
-            Text(verbatim: "Crisp")
+            Text(verbatim: "Optician")
                 .font(.title.bold())
                 .padding(.top, 8)
             Text("Version \(UpdateService.shared.currentVersion)")
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
             VStack(spacing: 2) {
-                Text("Every display control macOS hides, in one menu bar panel.")
+                Text("Tells you what is wrong with your picture, and fixes it.")
                 Text("Free and open source.")
             }
             .padding(.top, 14)
 
             HStack(spacing: 8) {
-                Button("Check for Updates…") { UpdateService.shared.installUpdate() }
+                if UpdateService.shared.isAvailable {
+                    Button("Check for Updates…") { UpdateService.shared.installUpdate() }
+                }
                 Button(copied ? "Copied" : copying ? "Copying…" : "Copy Debug Info") { copyDebugInfo() }
                     .disabled(copying)
             }
@@ -40,27 +42,19 @@ struct AdvancedAboutTab: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
 
-            Text("Crisp is free. Donations keep it signed and notarized:")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.top, 22)
-            HStack(spacing: 6) {
-                if SupportRow.prefersChinese {
-                    Link(SupportRow.afdianTitle, destination: URL(string: SupportRow.afdian)!).handCursor()
+            VStack(spacing: 4) {
+                Text("Built on Crisp by Didrik Galteland, who did most of the work.")
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Link(destination: URL(string: Self.crisp)!) { Text(verbatim: "Crisp") }.handCursor()
                     Text(verbatim: "·").foregroundStyle(.secondary)
-                }
-                Link(destination: URL(string: SupportRow.kofi)!) { Text(verbatim: "Ko-fi") }.handCursor()
-                Text(verbatim: "·").foregroundStyle(.secondary)
-                Link(destination: URL(string: SupportRow.github)!) { Text(verbatim: "GitHub Sponsors") }.handCursor()
-                if !SupportRow.prefersChinese {
-                    Text(verbatim: "·").foregroundStyle(.secondary)
-                    Link(SupportRow.afdianTitle, destination: URL(string: SupportRow.afdian)!).handCursor()
+                    Link("Support Crisp", destination: URL(string: "https://github.com/sponsors/didriksg")!).handCursor()
                 }
             }
-            .padding(.top, 4)
+            .font(.callout)
+            .padding(.top, 22)
 
             HStack(spacing: 4) {
-                Text(verbatim: "© 2026 Didrik Galteland ·")
                 Link("MIT License", destination: URL(string: Self.repo + "/blob/main/LICENSE")!).handCursor()
                 Text(verbatim: "·")
                 Link("Acknowledgments", destination: URL(string: Self.repo + "/blob/main/ACKNOWLEDGMENTS.md")!).handCursor()
@@ -69,7 +63,7 @@ struct AdvancedAboutTab: View {
             .foregroundStyle(.secondary)
             .tint(.secondary)
             .padding(.top, 26)
-            Link(destination: URL(string: Self.repo)!) { Text(verbatim: "github.com/didriksg/Crisp") }
+            Link(destination: URL(string: Self.repo)!) { Text(verbatim: "github.com/noahsabaj/optician") }
                 .handCursor()
                 .font(.caption)
                 .padding(.top, 4)
@@ -86,12 +80,12 @@ struct AdvancedAboutTab: View {
         Task {
             // Reading the log takes about 2 s (measured), so it runs off the main thread.
             let log = await Task.detached { DebugInfo.recentLog() }.value
-            let text = DebugReport.text(crisp: UpdateService.shared.currentVersion,
+            let report = DebugReport.text(crisp: UpdateService.shared.currentVersion,
                                         macOS: ProcessInfo.processInfo.operatingSystemVersionString,
                                         mac: DebugInfo.macModel(), displays: displays,
                                         log: log.lines, allRuns: log.allRuns)
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            NSPasteboard.general.setString(branded(report), forType: .string)
             copying = false
             copied = true
             try? await Task.sleep(for: .seconds(2))

@@ -69,7 +69,7 @@ final class KeepAwakeService: ObservableObject {
         let result = IOPMAssertionCreateWithName(
             type as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "Crisp Keep Awake" as CFString,
+            "Optician Keep Awake" as CFString,
             &id)
         guard result == kIOReturnSuccess else { return false }
         assertionID = id

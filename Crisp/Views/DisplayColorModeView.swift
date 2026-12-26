@@ -41,15 +41,10 @@ final class DisplayColorModeController: ObservableObject {
         errorMessage = nil
         isApplying = true
         Task {
-            let confirmed = await DisplayColorModeService.shared.selectMode(mode, for: display)
+            let outcome = await DisplayColorModeService.shared.tryMode(mode, for: display)
             isApplying = false
-            if let confirmed {
-                self.snapshot = confirmed
-                isAutomatic = false
-            } else {
-                reload()
-                showError()
-            }
+            reload()
+            if outcome == .failed { showError() }
         }
     }
 

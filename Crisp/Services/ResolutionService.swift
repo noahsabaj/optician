@@ -110,12 +110,15 @@ final class ResolutionService: @unchecked Sendable {
     /// Mirror-aware: applies to the mirror source. See docs/display-notes.md (ResolutionService).
     func setDisplayMode(_ mode: DisplayMode, for displayID: CGDirectDisplayID) async -> Bool {
         let applied = await applyDisplayMode(mode, for: displayID)
-        // A mode set after wake is the one to keep: the later wake passes must not put the pre-sleep mode back.
-        if applied, let key = CGHelpers.uuidString(for: displayID), sleepModes?[key] != nil {
-            sleepModes?[key] = SavedMode(width: mode.width, height: mode.height,
-                                         refresh: mode.refreshRate, hidpi: mode.isHiDPI)
-        }
+        if applied { rememberForWake(mode, on: displayID) }
         return applied
+    }
+
+    /// A mode set after wake is the one to keep: the later wake passes must not put the pre-sleep mode back.
+    private func rememberForWake(_ mode: DisplayMode, on displayID: CGDirectDisplayID) {
+        guard let key = CGHelpers.uuidString(for: displayID), sleepModes?[key] != nil else { return }
+        sleepModes?[key] = SavedMode(width: mode.width, height: mode.height,
+                                     refresh: mode.refreshRate, hidpi: mode.isHiDPI)
     }
 
     private func applyDisplayMode(_ mode: DisplayMode, for displayID: CGDirectDisplayID) async -> Bool {
@@ -254,18 +257,7 @@ final class ResolutionService: @unchecked Sendable {
     ) async -> Bool {
         // The commit can block while a link retrains: same cap as applyModeSync.
         let committed = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else {
-                return false
-            }
-
-            let result = CGSConfigureDisplayMode(cfg, displayID, Int32(bitPattern: modeID))
-            guard result == .success else {
-                CGCancelDisplayConfiguration(cfg)
-                return false
-            }
-
-            return CGCompleteDisplayConfiguration(cfg, scope) == .success
+            Self.commitCGS(modeID: Int32(bitPattern: modeID), on: displayID, scope: scope)
         }
         guard committed else { return false }
         // Commit propagates async; wait for mode-change events (not a blind sleep) then verify.
@@ -278,5 +270,36 @@ final class ResolutionService: @unchecked Sendable {
             await ReconfigEvents.shared.next(for: displayID, matching: .setModeFlag, timeout: deadline.timeIntervalSinceNow)
         }
         return true
+    }
+
+    /// Blocks: call it off the main thread.
+    nonisolated private static func commitCGS(modeID: Int32, on displayID: CGDirectDisplayID, scope: CGConfigureOption) -> Bool {
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { return false }
+        guard CGSConfigureDisplayMode(cfg, displayID, modeID) == .success else {
+            CGCancelDisplayConfiguration(cfg)
+            return false
+        }
+        return CGCompleteDisplayConfiguration(cfg, scope) == .success
+    }
+
+    // MARK: - Trial
+
+    /// Shows a size or refresh rate and keeps it only if the user says so (DisplayTrial). Until then the change
+    /// belongs to this process, so macOS takes it back if the app dies.
+    func tryMode(_ mode: DisplayMode, for display: DisplayInfo) async -> DisplayTrialOutcome {
+        let id = display.displayID, new = mode.id
+        guard let old = CGDisplayCopyDisplayMode(id)?.ioDisplayModeID, old != new, new >= 0,
+              CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay else { return .failed }
+        let outcome = await DisplayTrial(
+            apply: { await self.cgsFallback(modeID: UInt32(bitPattern: new), on: id, scope: .forAppOnly) },
+            keep: { await self.cgsFallback(modeID: UInt32(bitPattern: new), on: id, scope: .permanently) },
+            goBack: { _ = Self.commitCGS(modeID: old, on: id, scope: .forSession) }
+        ).run { await KeepPicturePrompt.ask(on: id) }
+        if outcome == .kept {
+            PresetService.shared.noteManualChange()
+            rememberForWake(mode, on: id)
+        }
+        return outcome
     }
 }

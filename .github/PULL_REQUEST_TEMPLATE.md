@@ -1,4 +1,4 @@
-<!-- Thanks for contributing to Crisp! Keep this short. -->
+<!-- Thanks for contributing to Optician! Keep this short. -->
 
 ## What & why
 <!-- If this closes an issue, add: Fixes #123 -->
