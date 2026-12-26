@@ -78,6 +78,9 @@ targets:
       - path: Crisp/Models/DisplayCheckup.swift
       - path: Crisp/Models/CheckupHistory.swift
       - path: Crisp/Models/BrightnessKeyMapping.swift
+      - path: Crisp/App/KeepPicturePrompt.swift
+      - path: Crisp/Views/EyeChart.swift
+      - path: Crisp/Utilities/NSScreenExtension.swift
       - path: Crisp/Models/DisplayModeGeometry.swift
       - path: Crisp/Models/DisplayModeCommitScope.swift
       - path: Crisp/Models/DDCServiceMatcher.swift

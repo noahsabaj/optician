@@ -14,7 +14,7 @@ enum KeepPicturePrompt {
     }
 }
 
-private final class KeepPicturePanel: NSPanel {
+final class KeepPicturePanel: NSPanel {
     private let displayID: CGDirectDisplayID
     private var answer: ((Bool) -> Void)?
     private var screenWatch: NSObjectProtocol?
@@ -34,8 +34,16 @@ private final class KeepPicturePanel: NSPanel {
             chart: chart, deadline: Date(timeIntervalSinceNow: TimeInterval(DisplayTrial.seconds))
         ) { [weak self] in self?.finish($0) })
         host.safeAreaRegions = []  // the hidden title bar would leave a gap on top
-        contentView = host
-        setContentSize(host.fittingSize)
+        let size = host.fittingSize
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        // Inside a plain view: as the content view itself, a hosting view resizes the window to fit, and adds the
+        // hidden title bar's height every time. The eye chart's strips stretch along, so the window grew on every
+        // layout pass until AppKit ended the app.
+        let content = NSView(frame: host.frame)
+        content.addSubview(host)
+        contentView = content
+        setContentSize(size)
         // A new size moves the screen's frame a moment after the change lands.
         screenWatch = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
