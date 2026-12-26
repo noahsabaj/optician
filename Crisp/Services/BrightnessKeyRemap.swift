@@ -12,6 +12,8 @@ final class BrightnessKeyRemap: ObservableObject {
     static let shared = BrightnessKeyRemap()
     private static let log = Logger(subsystem: "com.crisp.app", category: "keys")
     private static let defaultsKey = "optician.brightnessKeyRemap"
+    /// The remap is in macOS right now; still set at launch, it was left by a crash.
+    private static let presentKey = "optician.brightnessKeyRemapPresent"
 
     @Published private(set) var isOn = false
     /// A remapped key arrived, so it works on this keyboard.
@@ -19,14 +21,18 @@ final class BrightnessKeyRemap: ObservableObject {
     /// Something else already remaps the brightness keys.
     @Published private(set) var conflict = false
 
-    private let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+    private lazy var client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
     private var observers: [NSObjectProtocol] = []
 
     private init() {}
 
     /// At launch: puts the remap back, or clears one that a crash left.
     func start() {
-        if UserDefaults.standard.bool(forKey: Self.defaultsKey) { set(true) } else { take(out: true) }
+        if UserDefaults.standard.bool(forKey: Self.defaultsKey) {
+            set(true)
+        } else if UserDefaults.standard.bool(forKey: Self.presentKey) {
+            take(out: true)
+        }
     }
 
     /// On quit. The choice is kept for the next launch.
@@ -61,7 +67,11 @@ final class BrightnessKeyRemap: ObservableObject {
             .map { $0.mapValues(\.uint64Value) } ?? []
         guard let wanted = out ? BrightnessKeyMapping.removing(from: current) : BrightnessKeyMapping.adding(to: current)
         else { return false }
-        return wanted == current || IOHIDEventSystemClientSetProperty(client, key, wanted as CFArray)
+        // Before the write, so a crash in between is cleaned up too.
+        if !out { UserDefaults.standard.set(true, forKey: Self.presentKey) }
+        guard wanted == current || IOHIDEventSystemClientSetProperty(client, key, wanted as CFArray) else { return false }
+        if out { UserDefaults.standard.removeObject(forKey: Self.presentKey) }
+        return true
     }
 
     /// Another user's session gets its keys back, and a keyboard that reconnects at wake is covered again.

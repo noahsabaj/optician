@@ -259,41 +259,6 @@ struct ExpandableRow: View {
     }
 }
 
-// MARK: - UpdateRow
-
-/// Update notice styled as a normal menu row, not a tinted banner.
-struct UpdateRow: View {
-    let version: String
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack {
-            MenuItemIcon(systemName: "arrow.down.to.line", color: .green)
-            Text("Update Available").font(.body)
-            Spacer()
-            Text("v\(version)")
-                .font(.caption)
-                .foregroundColor(.secondary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            action()
-        }
-        .onHover { hovering in
-            isHovered = hovering
-            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-        }
-        .rowButton(action)
-        .accessibilityLabel("Update available, version \(version)")
-        .accessibilityHint("Click to open the release page")
-    }
-}
-
 // MARK: - SettingSwitchRow
 
 /// A switch row: the panel's icon row, or a plain toggle in Advanced Settings (no icon chips,
@@ -433,7 +398,7 @@ struct SettingsView: View {
 
             SectionDivider()
 
-            Text("Crisp v\(UpdateService.shared.currentVersion)")
+            Text("Crisp v\(AppVersion.current)")
                 .font(.caption)
                 .foregroundColor(.secondaryReadable)
                 .padding(.horizontal, 12)

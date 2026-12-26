@@ -467,22 +467,6 @@
         }
       }
     },
-    "Check for Updates…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "检查更新…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "檢查更新項目…"
-          }
-        }
-      }
-    },
     "Choose Again" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1978,23 +1962,6 @@
         }
       }
     },
-    "Check for Updates at Launch" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动时检查更新"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟動時檢查更新"
-          }
-        }
-      }
-    },
     "Choose icon and color" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2055,22 +2022,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按一下以展開控制面板"
-          }
-        }
-      }
-    },
-    "Click to open the release page" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "点击打开发布页面"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按一下以打開發布頁面"
           }
         }
       }
@@ -5607,38 +5558,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "直到關閉"
-          }
-        }
-      }
-    },
-    "Update Available" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有可用更新"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有可用更新"
-          }
-        }
-      }
-    },
-    "Update available, version %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有可用更新，版本 %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有可用更新，版本 %@"
           }
         }
       }

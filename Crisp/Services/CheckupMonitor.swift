@@ -15,6 +15,7 @@ final class CheckupMonitor: ObservableObject {
     @Published private(set) var worse: [String: Set<CheckupFinding.Topic>] = [:]
     @Published private var history: CheckupHistory {
         didSet {
+            guard history != oldValue else { return }
             if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: Self.defaultsKey) }
         }
     }
@@ -66,8 +67,15 @@ final class CheckupMonitor: ObservableObject {
         // Measures what a kept format lives through (docs/display-notes.md, "Signal format").
         Self.log.notice("display \(display.displayID, privacy: .public) \(isNews ? "came back" : "changed", privacy: .public): \(mode, privacy: .public), signal \(signal, privacy: .public), kept format: \(kept, privacy: .public)")
         let topics = isNews ? history.worse(findings, on: uuid) : []
-        worse[uuid] = topics.isEmpty ? nil : topics
-        if topics.isEmpty { history.record(findings, on: uuid) }
+        if worse[uuid] ?? [] != topics { worse[uuid] = topics.isEmpty ? nil : topics }
+        if topics.isEmpty { record(findings, on: uuid) }
+    }
+
+    /// Assigning `history` redraws the Checkup, so only when there is something new.
+    private func record(_ findings: [CheckupFinding], on uuid: String) {
+        var updated = history
+        updated.record(findings, on: uuid)
+        if updated != history { history = updated }
     }
 
     // MARK: - What the user does with it
@@ -87,7 +95,7 @@ final class CheckupMonitor: ObservableObject {
     /// The Checkup was open, so what it shows is known now.
     func markSeen() {
         for display in DisplayCheckupService.displays(in: displayManager?.displays ?? []) {
-            history.record(DisplayCheckupService.findings(for: display), on: display.displayUUID)
+            record(DisplayCheckupService.findings(for: display), on: display.displayUUID)
         }
         if !worse.isEmpty { worse = [:] }
     }

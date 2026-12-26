@@ -248,16 +248,6 @@ struct EdgeCrossingRow: View {
     }
 }
 
-struct UpdateBlockView: View {
-    @ObservedObject private var updateService = UpdateService.shared
-
-    var body: some View {
-        if updateService.hasUpdate, let ver = updateService.latestVersion {
-            UpdateRow(version: ver) { updateService.installUpdate() }
-        }
-    }
-}
-
 struct PanelFooterBlock: View {
     @State private var quitHovered = false
 

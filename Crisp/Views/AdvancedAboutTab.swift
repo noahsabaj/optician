@@ -20,7 +20,7 @@ struct AdvancedAboutTab: View {
             Text(verbatim: "Optician")
                 .font(.title.bold())
                 .padding(.top, 8)
-            Text("Version \(UpdateService.shared.currentVersion)")
+            Text("Version \(AppVersion.current)")
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
             VStack(spacing: 2) {
@@ -30,9 +30,6 @@ struct AdvancedAboutTab: View {
             .padding(.top, 14)
 
             HStack(spacing: 8) {
-                if UpdateService.shared.isAvailable {
-                    Button("Check for Updates…") { UpdateService.shared.installUpdate() }
-                }
                 Button(copied ? "Copied" : copying ? "Copying…" : "Copy Debug Info") { copyDebugInfo() }
                     .disabled(copying)
             }
@@ -80,7 +77,7 @@ struct AdvancedAboutTab: View {
         Task {
             // Reading the log takes about 2 s (measured), so it runs off the main thread.
             let log = await Task.detached { DebugInfo.recentLog() }.value
-            let report = DebugReport.text(crisp: UpdateService.shared.currentVersion,
+            let report = DebugReport.text(crisp: AppVersion.current,
                                         macOS: ProcessInfo.processInfo.operatingSystemVersionString,
                                         mac: DebugInfo.macModel(), displays: displays,
                                         log: log.lines, allRuns: log.allRuns)

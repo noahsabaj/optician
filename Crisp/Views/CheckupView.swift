@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The Checkup tab: what is right and what could be better on each external monitor, in plain words, each with
@@ -57,16 +58,15 @@ struct CheckupTab: View {
 }
 
 private struct CheckupSection: View {
-    @ObservedObject var display: DisplayInfo
+    // Not observed: brightness and volume publish on every step, and would redraw the whole window with them.
+    let display: DisplayInfo
     let news: Set<CheckupFinding.Topic>
     @ObservedObject private var monitor = CheckupMonitor.shared
-    /// Bumped by changes the display entry does not publish: signal format, brightness route.
-    @State private var changes = 0
+    @State private var all: [CheckupFinding] = []
     @State private var trying: String?
     @State private var error: String?
 
     var body: some View {
-        let all = DisplayCheckupService.findings(for: display)
         let findings = monitor.visible(all, on: display)
         Section {
             ForEach(findings) { finding in
@@ -87,13 +87,26 @@ private struct CheckupSection: View {
                 Text(verbatim: DisplayCheckup.summary(findings)).foregroundStyle(.secondary)
             }
         }
-        .id(changes)
+        .onAppear(perform: refresh)
+        .onReceive(
+            Publishers.Merge3(
+                display.$currentDisplayMode.dropFirst().map { _ in },
+                display.$availableModes.dropFirst().map { _ in },
+                display.$ddcOff.dropFirst().map { _ in }
+            ).receive(on: RunLoop.main)  // the new value is in place only after it is published
+        ) { _ in refresh() }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
                 .merge(with: NotificationCenter.default.publisher(for: .crispDisplayColorModeNeedsRefresh))
+                .merge(with: NotificationCenter.default.publisher(for: BrightnessService.routeChanged))
                 .merge(with: NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
                 .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-        ) { _ in changes += 1 }
+        ) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let findings = DisplayCheckupService.findings(for: display)
+        if findings != all { all = findings }
     }
 
     private func run(_ finding: CheckupFinding) {
@@ -103,7 +116,7 @@ private struct CheckupSection: View {
         Task {
             let outcome = await DisplayCheckupService.run(fix, on: display)
             trying = nil
-            changes += 1
+            refresh()
             guard outcome == nil || outcome == .failed else { return }
             error = String(localized: "The monitor did not take the change.")
             clearErrorLater { error = nil }

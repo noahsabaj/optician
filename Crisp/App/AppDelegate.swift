@@ -188,8 +188,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.warmPanel()
         }
 
-        _ = UpdateService.shared
-
     }
 
     /// Re-syncs what can drift while closed (Night Shift/True Tone, DDC brightness), at the click.
@@ -612,7 +610,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             SettingsView(openAdvancedSettings: { [weak self] in self?.openAdvancedSettings() })
             .padding(.leading, 8)
         })
-        blocks.append(block("update") { UpdateBlockView() })
 
         let footer = block("footer") { PanelFooterBlock() }
         canvas.setBlocks(blocks, footer: footer)

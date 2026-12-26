@@ -4,7 +4,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-./scripts/fetch-sparkle.sh
 xcodegen generate -q
 echo "==> Building Optician"
 xcodebuild -quiet -project Crisp.xcodeproj -scheme Crisp -configuration Release \
@@ -17,13 +16,12 @@ rm -rf "$APP"
 ditto "$PRODUCTS/Optician.app" "$APP"
 cp "$PRODUCTS/opticianctl" "$APP/Contents/MacOS/"
 xattr -cr "$APP"
+# Symbols are more than half of the program. The .dSYM next to the build products keeps them, for crash reports.
+strip -rSTx "$APP/Contents/MacOS/Optician" "$APP/Contents/MacOS/opticianctl"
 
 # A real identity keeps the Accessibility permission across builds; an ad hoc signature loses it every time.
 SIGN_ID="${OPTICIAN_SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ {print $2; exit}')}"
 [ -n "$SIGN_ID" ] || { SIGN_ID=-; echo "==> No signing identity: signing ad hoc"; }
-# Inside out. Sparkle's sandbox helpers are not used, and would need signing too.
-rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
-codesign --force -s "$SIGN_ID" "$APP/Contents/Frameworks/Sparkle.framework"
 codesign --force -s "$SIGN_ID" "$APP/Contents/MacOS/opticianctl"
 codesign --force -s "$SIGN_ID" --entitlements Crisp/Crisp.entitlements "$APP"
 codesign --verify --strict "$APP"
