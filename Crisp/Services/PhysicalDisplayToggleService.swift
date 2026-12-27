@@ -324,7 +324,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
                 Self.log.notice("display \(id, privacy: .public) turned to \(Int(rotation), privacy: .public) degrees after the disconnect, restoring \(Int(state.rotation), privacy: .public): \(restored ? "ok" : "failed", privacy: .public)")
             }
             if let hdr = state.hdr, liveHDR(id) != hdr,
-               let display = displayManager?.displays.first(where: { $0.displayID == id }) {
+               let display = displayManager?.displays.withID(id) {
                 let restored = await BrightnessBoostService.shared.setHDRPreference(hdr, for: display)
                 Self.log.notice("display \(id, privacy: .public) switched \(hdr ? "out of" : "into", privacy: .public) HDR after the disconnect, restoring: \(restored ? "ok" : "failed", privacy: .public)")
             }
@@ -880,7 +880,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
             defer { self.parkedReapplyInFlight = false }
             guard let now = self.dockTarget(), now.uuid == target.uuid,
                   let external = self.dockedExternal(builtinUUID: now.uuid, companions: now.companions),
-                  let display = self.displayManager?.displays.first(where: { $0.displayUUID == now.uuid })
+                  let display = self.displayManager?.displays.withUUID(now.uuid)
             else { return }
             let source = now.companions == nil ? "the switch" : "the parked record"
             Self.log.notice("built-in \(now.uuid, privacy: .public) off again by \(source, privacy: .public): \(external, privacy: .public) is active")
@@ -966,7 +966,7 @@ extension PhysicalDisplayToggleService {
             case .notFound: return .failure(.displayNotFound)
             case .reconnect(let uuid): return await self.performReconnect(uuid: uuid, byUser: true)
             case .disconnect(let uuid):
-                guard let display = self.displayManager?.displays.first(where: { $0.displayUUID == uuid }) else {
+                guard let display = self.displayManager?.displays.withUUID(uuid) else {
                     return .failure(.displayNotFound)
                 }
                 return await self.performDisconnect(display, returnInput: nil, fromPreset: false)
