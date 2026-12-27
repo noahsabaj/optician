@@ -337,9 +337,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shell.layer?.masksToBounds = true
         // Flights redraw the native rim's white line as this border; the black line is on the twin.
         shell.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
-        // macOS 26 Liquid Glass, the material Control Center panels use. Its
-        // materialize bloom plays only once, here during hidden warm-up; the
-        // panel never orders out afterwards.
+        // macOS 26 Liquid Glass, the material Control Center panels use.
         let backdrop: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: shell.bounds)
@@ -738,8 +736,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         canvas.parkSpring()
         externalStatePollTask?.cancel()
         externalStatePollTask = nil
-        // Hide with a quick fade, like native menus; never order out (see
-        // isPanelShown comment). Click-through is immediate.
+        // A quick fade, like native menus. Click-through is immediate.
         p.ignoresMouseEvents = true
         NSAnimationContext.animate(fade ? 0.18 : 0, CAMediaTimingFunction(name: .easeOut)) {
             p.animator().alphaValue = 0
@@ -842,12 +839,9 @@ extension AppDelegate {
         p.level = .popUpMenu
         p.hidesOnDeactivate = false
         p.isMovable = false
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        // Shadow is a CALayer twin (docs/panel-resize.md, Shadow twin).
-        p.hasShadow = false
+        // The shadow is a CALayer twin (docs/panel-resize.md, Shadow twin).
+        p.makeSeeThrough()
         p.animationBehavior = .none
-        p.isReleasedWhenClosed = false
         // Must join a full-screen app's Space, or the panel lands invisibly on the desktop Space.
         // Stationary, not transient: Show Desktop swept the closed panel aside (#186).
         p.collectionBehavior = [.stationary, .ignoresCycle, .canJoinAllSpaces, .fullScreenAuxiliary]
