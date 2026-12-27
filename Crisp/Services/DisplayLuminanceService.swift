@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import IOKit
 import os
 
 /// The display's absolute-luminance ceiling, to put built-in and DDC brightness on one scale. Apple publishes
@@ -25,64 +24,21 @@ enum DisplayLuminanceService {
         return nil
     }
 
-    /// Finds the node the way DDC pairing finds its channel (same parser, matcher and traversal order), so a
-    /// monitor that pairs for brightness reads luminance from the same node.
+    /// Pairs the framebuffers with the displays as DDC pairing does (same parser and matcher). By the class that M1 and M2
+    /// share with later Macs (#347), not by a walk of the whole registry. The order can then differ from the DDC walk's:
+    /// that decides only between identical monitors, and those have the same luminance.
     private static func externalMaximumNits(displayID: CGDirectDisplayID) -> Double? {
-        let nodes = registryNodes()
+        var nodes: [(identity: DDCServiceMatcher.Identity?, nits: Double?)] = []
+        IORegistry.forEach(ofClass: "IOMobileFramebuffer") { entry in
+            guard let attributes: [String: Any] = IORegistry.property("DisplayAttributes", of: entry),
+                  let product = attributes["ProductAttributes"] as? [String: Any] else { return }
+            nodes.append((DDCService.displayIdentity(from: product), maximumNits(in: attributes["Luminance"] as? [String: Any])))
+        }
         guard !nodes.isEmpty else { return nil }
-        let displays = CGHelpers.onlineDisplays().filter { CGDisplayIsBuiltin($0) == 0 }.map {
-            (id: $0, identity: DDCServiceMatcher.Identity(
-                vendor: CGDisplayVendorNumber($0), product: CGDisplayModelNumber($0), serial: CGDisplaySerialNumber($0)))
-        }
-        let result = DDCServiceMatcher.match(services: nodes.map(\.identity), displays: displays)
-        guard let index = result.byDisplayID[displayID] else { return nil }
-        return nodes[index].nits
-    }
-
-    private struct Node {
-        let identity: DDCServiceMatcher.Identity?
-        let nits: Double?
-    }
-
-    /// One walk per display set: loadDetails asks once per display within a second, and the walk takes
-    /// about half a second. A display that arrives later is not in an earlier walk, so the set is part of the key.
-    private final class Cache: @unchecked Sendable {
-        let lock = NSLock()
-        var nodes: [Node] = []
-        var at = Date.distantPast
-        var online: [CGDirectDisplayID] = []
-    }
-    private static let cache = Cache()
-
-    private static func registryNodes() -> [Node] {
-        cache.lock.lock()
-        defer { cache.lock.unlock() }
-        let online = CGHelpers.onlineDisplays()
-        if online == cache.online, Date().timeIntervalSince(cache.at) < 5 { return cache.nodes }
-        cache.online = online
-        var nodes: [Node] = []
-        let root = IORegistryGetRootEntry(kIOMainPortDefault)
-        defer { IOObjectRelease(root) }
-        var iterator: io_iterator_t = 0
-        guard IORegistryEntryCreateIterator(
-            root, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator
-        ) == KERN_SUCCESS else { return [] }
-        defer { IOObjectRelease(iterator) }
-        var entry = IOIteratorNext(iterator)
-        while entry != IO_OBJECT_NULL {
-            if let attributes = IORegistryEntryCreateCFProperty(
-                    entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0
-               )?.takeRetainedValue() as? [String: Any],
-               let product = attributes["ProductAttributes"] as? [String: Any] {
-                nodes.append(Node(identity: DDCService.displayIdentity(from: product),
-                                  nits: maximumNits(in: attributes["Luminance"] as? [String: Any])))
-            }
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iterator)
-        }
-        cache.nodes = nodes
-        cache.at = Date()
-        return nodes
+        let displays = CGHelpers.onlineDisplays().filter { !CGHelpers.isBuiltin($0) }
+            .map { (id: $0, identity: DDCServiceMatcher.Identity(displayID: $0)) }
+        return DDCServiceMatcher.match(services: nodes.map(\.identity), displays: displays).byDisplayID[displayID]
+            .flatMap { nodes[$0].nits }
     }
 
     /// Unsigned 16.16 fixed point; on an HDR monitor it is the HDR peak, hence the fine-tuning ratio in settings.

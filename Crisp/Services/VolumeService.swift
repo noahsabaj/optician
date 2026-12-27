@@ -2,7 +2,6 @@ import Foundation
 import CoreGraphics
 import CoreAudio
 import AudioToolbox
-import IOKit
 import os.log
 
 /// DDC/CI speaker volume (VCP 0x62) for externals (#23): probing, a coalesced writer, mute, and
@@ -215,28 +214,9 @@ final class VolumeService: ObservableObject {
     /// (docs/ddc-notes.md, volume keys and the audio output).
     private func displayUUID(owningAudioDeviceUID uid: String, among candidates: [DisplayInfo]) -> String? {
         #if arch(arm64)
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault, IOServiceMatching("DCPAVAudioDriver"), &iterator
-        ) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iterator) }
-
-        var controller: String?
-        var entry = IOIteratorNext(iterator)
-        while entry != IO_OBJECT_NULL {
-            let deviceUID = IORegistryEntryCreateCFProperty(
-                entry, "device UID" as CFString, kCFAllocatorDefault, 0
-            )?.takeRetainedValue() as? String
-            if deviceUID == uid, controller == nil {
-                var path = [CChar](repeating: 0, count: 512)
-                if IORegistryEntryGetPath(entry, kIOServicePlane, &path) == KERN_SUCCESS {
-                    let bytes = path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-                    controller = String(bytes: bytes, encoding: .utf8)
-                        .flatMap(VolumeKeyRouting.displayController(inRegistryPath:))
-                }
-            }
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iterator)
+        let controller = IORegistry.first(ofClass: "DCPAVAudioDriver") { driver in
+            IORegistry.property("device UID", of: driver) == uid
+                ? IORegistry.path(of: driver).flatMap(VolumeKeyRouting.displayController(inRegistryPath:)) : nil
         }
         guard let controller else { return nil }
         return candidates.first { display in
