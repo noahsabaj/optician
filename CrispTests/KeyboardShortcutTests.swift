@@ -86,10 +86,8 @@ final class KeyboardShortcutTests: XCTestCase {
 
     /// The stored JSON round-trips exactly (SettingsService persists it via Codable).
     func testCodableRoundTrip() throws {
-        let original = KeyboardShortcut(keyCode: 4, nsModifierFlags: command | option, keyLabel: "H")
-        let data = try JSONEncoder().encode(XCTUnwrap(original))
-        let decoded = try JSONDecoder().decode(KeyboardShortcut.self, from: data)
-        XCTAssertEqual(decoded, original)
+        let original = try XCTUnwrap(KeyboardShortcut(keyCode: 4, nsModifierFlags: command | option, keyLabel: "H"))
+        XCTAssertEqual(try roundTrip(original), original)
     }
 
     /// Steal-on-record compares by key code + modifiers only; the label may differ across layouts.

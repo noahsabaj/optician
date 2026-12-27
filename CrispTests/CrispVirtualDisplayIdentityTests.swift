@@ -31,7 +31,7 @@ final class CrispVirtualDisplayIdentityTests: XCTestCase {
     func testSavingDoesNotRewriteLegacyUUIDs() throws {
         let savedUUID = "0000EEEE-1122-3344-5566-7788003F0041"
         let entry = DisplayPresetEntry(displayUUID: savedUUID, connected: true)
-        let decoded = try JSONDecoder().decode(DisplayPresetEntry.self, from: JSONEncoder().encode(entry))
+        let decoded = try roundTrip(entry)
         XCTAssertEqual(decoded.displayUUID, savedUUID)
         XCTAssertTrue(decoded.matchesDisplay(uuid: "0000EEEE-1122-3344-5566-778800000000"))
     }

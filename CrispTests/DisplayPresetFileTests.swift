@@ -2,10 +2,22 @@ import XCTest
 
 /// Headless tests for reading the presets file and for "Update to Current Settings".
 final class DisplayPresetFileTests: XCTestCase {
-    private let good = """
-    {"id":"11111111-2222-3333-4444-555555555555","name":"Work","icon":"display",
-     "displays":[{"id":"99999999-8888-7777-6666-555555555555","displayUUID":"ABC","brightness":0.65}]}
-    """
+    private let good = DisplayPreset.savedJSON()
+
+    /// A preset captures what it has a value for, so one saved before a capture existed does not start applying it.
+    func testOnlyTheSavedFieldsAreCaptured() throws {
+        let cases: [(fields: String, captures: Set<PresetCapture>)] = [
+            (#""displayUUID":"ABC","brightness":0.65"#, [.brightness]),
+            (#""displayUUID":"ABC","brightness":0.65,"hdr":true"#, [.brightness, .hdr]),
+            (#""displayUUID":"ABC","width":1920,"height":1080,"isHiDPI":true"#, [.resolution]),
+            (#""displayUUID":"BUILTIN","arrangementX":0,"arrangementY":0"#, [.arrangement])
+        ]
+        for (fields, captures) in cases {
+            let preset = try DisplayPreset.saved(fields)
+            XCTAssertEqual(Set(PresetCapture.allCases.filter(preset.includes)), captures, fields)
+            XCTAssertNil(preset.shortcut, fields)
+        }
+    }
 
     /// One entry this build cannot read must not hide the other presets.
     func testUnreadableEntryKeepsTheOthers() throws {

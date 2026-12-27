@@ -2,24 +2,12 @@ import XCTest
 
 /// Headless tests for the preset color capture (#226).
 final class DisplayPresetColorTests: XCTestCase {
-
-    /// Presets saved before the capture existed must not start changing the color.
-    func testLegacyPresetJSONDoesNotIncludeColor() throws {
-        let legacy = Data("""
-        {"id":"11111111-2222-3333-4444-555555555555","name":"Work","icon":"display",
-         "displays":[{"id":"99999999-8888-7777-6666-555555555555",
-         "displayUUID":"ABC","brightness":0.65,"hdr":true}]}
-        """.utf8)
-        let preset = try JSONDecoder().decode(DisplayPreset.self, from: legacy)
-        XCTAssertFalse(preset.includes(.color))
-    }
-
     func testBothKindsRoundTrip() throws {
         let entries = [DisplayPresetEntry(displayUUID: "XDR", color: .referencePreset(index: 8, name: "Design & Print (P3-D50)")),
                        DisplayPresetEntry(displayUUID: "EXT", color: .profile(path: "/Library/ColorSync/Profiles/Displays/x.icc")),
                        DisplayPresetEntry(displayUUID: "OFF")]
         let preset = DisplayPreset(name: "Print", icon: "printer", displays: entries)
-        let decoded = try JSONDecoder().decode(DisplayPreset.self, from: JSONEncoder().encode(preset))
+        let decoded = try roundTrip(preset)
         XCTAssertTrue(decoded.includes(.color))
         XCTAssertEqual(decoded.displays.map(\.color), entries.map(\.color))
     }

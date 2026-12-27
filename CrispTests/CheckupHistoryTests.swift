@@ -41,7 +41,7 @@ final class CheckupHistoryTests: XCTestCase {
         var history = CheckupHistory()
         history.record([finding(.color, .good)], on: "dell")
         history.dismiss(finding(.size, .idea), on: "dell")
-        XCTAssertEqual(try JSONDecoder().decode(CheckupHistory.self, from: JSONEncoder().encode(history)), history)
+        XCTAssertEqual(try roundTrip(history), history)
     }
 }
 

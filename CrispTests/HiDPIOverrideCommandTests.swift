@@ -46,10 +46,18 @@ final class HiDPIOverrideCommandTests: XCTestCase {
         return (root.path, dir.appendingPathComponent("DisplayProductID-abcd"))
     }
 
-    private func run(_ script: String) throws -> Int32 {
+    private func install(in root: String, owner: uid_t = getuid()) throws -> Int32 {
+        try run(HiDPIOverrideCommand.install(vendor: 0x610, product: 0xabcd, scaledModes: modes, root: root, owner: owner))
+    }
+
+    private func remove(in root: String, owner: uid_t = getuid()) throws -> Int32 {
+        try run(HiDPIOverrideCommand.remove(vendor: 0x610, product: 0xabcd, root: root, owner: owner))
+    }
+
+    private func run(_ script: String, _ flags: [String] = ["-c"]) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script]
+        process.arguments = flags + [script]
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
@@ -67,14 +75,13 @@ final class HiDPIOverrideCommandTests: XCTestCase {
         let theirs = others.merging(["scale-resolutions": [Data(repeating: 9, count: 8)]]) { $1 }
         try PropertyListSerialization.data(fromPropertyList: theirs, format: .binary, options: 0).write(to: file)
 
-        XCTAssertEqual(try run(HiDPIOverrideCommand.install(vendor: 0x610, product: 0xabcd, scaledModes: modes,
-                                                            root: root, owner: getuid())), 0)
+        XCTAssertEqual(try install(in: root), 0)
         var now = try read(file)
         XCTAssertEqual(now["scale-resolutions"] as? [Data], modes)
         now["scale-resolutions"] = nil
         XCTAssertEqual(now as NSDictionary, others as NSDictionary)
 
-        XCTAssertEqual(try run(HiDPIOverrideCommand.remove(vendor: 0x610, product: 0xabcd, root: root, owner: getuid())), 0)
+        XCTAssertEqual(try remove(in: root), 0)
         XCTAssertEqual(try read(file) as NSDictionary, others as NSDictionary)
         // No stage file is left beside it.
         let folder = file.deletingLastPathComponent().path
@@ -87,19 +94,18 @@ final class HiDPIOverrideCommandTests: XCTestCase {
         let (root, file) = try makeRoot()
         try PropertyListSerialization.data(fromPropertyList: ["DisplayProductName": "Mine"], format: .xml, options: 0)
             .write(to: file)
-        XCTAssertEqual(try run(HiDPIOverrideCommand.install(vendor: 0x610, product: 0xabcd, scaledModes: modes, root: root)), 0)
+        XCTAssertEqual(try install(in: root, owner: 0), 0)
         XCTAssertEqual(try read(file).keys.sorted(), ["scale-resolutions"])
-        XCTAssertEqual(try run(HiDPIOverrideCommand.remove(vendor: 0x610, product: 0xabcd, root: root)), 0)
+        XCTAssertEqual(try remove(in: root, owner: 0), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testAFileWithOnlyTheKeyIsCreatedAndThenDeleted() throws {
         let (root, file) = try makeRoot()
-        XCTAssertEqual(try run(HiDPIOverrideCommand.install(vendor: 0x610, product: 0xabcd, scaledModes: modes,
-                                                            root: root, owner: getuid())), 0)
+        XCTAssertEqual(try install(in: root), 0)
         XCTAssertEqual(try read(file)["scale-resolutions"] as? [Data], modes)
         XCTAssertEqual(try read(file).count, 1)
-        XCTAssertEqual(try run(HiDPIOverrideCommand.remove(vendor: 0x610, product: 0xabcd, root: root, owner: getuid())), 0)
+        XCTAssertEqual(try remove(in: root), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
@@ -110,8 +116,7 @@ final class HiDPIOverrideCommandTests: XCTestCase {
         try secret.write(to: target)
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
 
-        XCTAssertEqual(try run(HiDPIOverrideCommand.install(vendor: 0x610, product: 0xabcd, scaledModes: modes,
-                                                            root: root, owner: getuid())), 0)
+        XCTAssertEqual(try install(in: root), 0)
         XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: file.path))
         XCTAssertEqual(try read(file).keys.sorted(), ["scale-resolutions"])
         XCTAssertEqual(try Data(contentsOf: target), secret)
@@ -120,15 +125,6 @@ final class HiDPIOverrideCommandTests: XCTestCase {
     /// Parse only: this one is the script with the real system path.
     func testGeneratedShellSyntax() throws {
         let command = try HiDPIOverrideCommand.install(vendor: 1, product: 2, scaledModes: [Data(repeating: 0, count: 8)])
-        let process = Process()
-        let input = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-n"]
-        process.standardInput = input
-        try process.run()
-        input.fileHandleForWriting.write(Data(command.utf8))
-        try input.fileHandleForWriting.close()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
+        XCTAssertEqual(try run(command, ["-n", "-c"]), 0)
     }
 }

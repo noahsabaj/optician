@@ -2,29 +2,26 @@ import XCTest
 
 /// Headless tests for hardware mirror capture and restore in DisplayPreset.
 final class DisplayPresetMirrorTests: XCTestCase {
+    private let virtualUUID = "0000EEEE-4096-B1CF-245C-4B6900000000"
 
-    /// Presets saved before mirror capture existed must leave mirroring untouched.
-    func testLegacyPresetJSONDoesNotControlMirroring() throws {
-        let legacy = Data("""
-        {"id":"11111111-2222-3333-4444-555555555555","name":"Work","icon":"display",
-         "displays":[{"id":"99999999-8888-7777-6666-555555555555",
-         "displayUUID":"BUILTIN","arrangementX":0,"arrangementY":0}]}
-        """.utf8)
-        let preset = try JSONDecoder().decode(DisplayPreset.self, from: legacy)
+    /// The built-in mirrors the given display.
+    private func mirroring(_ source: String) -> DisplayPreset {
+        DisplayPreset(name: "Remote 16:9", icon: "display", displays: [
+            DisplayPresetEntry(displayUUID: source, connected: true, mirrorSourceUUID: ""),
+            DisplayPresetEntry(displayUUID: "BUILTIN", connected: true, mirrorSourceUUID: source)
+        ])
+    }
+
+    /// A preset saved before mirrors were captured must leave mirroring untouched.
+    func testAPresetWithoutMirrorsLeavesThemAlone() throws {
+        let preset = try DisplayPreset.saved(#""displayUUID":"BUILTIN","arrangementX":0,"arrangementY":0"#)
         XCTAssertNil(preset.displays.first?.mirrorSourceUUID)
-        XCTAssertEqual(
-            preset.mirrorPlan(online: ["BUILTIN", "EXT"], currentMirrors: ["BUILTIN": "EXT"]),
-            .init()
-        )
+        XCTAssertEqual(preset.mirrorPlan(online: ["BUILTIN", "EXT"], currentMirrors: ["BUILTIN": "EXT"]), .init())
     }
 
     func testMirrorStateRoundTripsThroughJSON() throws {
-        let virtualUUID = "0000EEEE-4096-B1CF-245C-4B6900000000"
-        let preset = DisplayPreset(name: "Remote 16:9", icon: "display", displays: [
-            DisplayPresetEntry(displayUUID: virtualUUID, connected: true, mirrorSourceUUID: ""),
-            DisplayPresetEntry(displayUUID: "BUILTIN", connected: true, mirrorSourceUUID: virtualUUID)
-        ])
-        let decoded = try JSONDecoder().decode(DisplayPreset.self, from: JSONEncoder().encode(preset))
+        let preset = mirroring(virtualUUID)
+        let decoded = try roundTrip(preset)
         XCTAssertTrue(decoded.includes(.arrangement))
         XCTAssertEqual(decoded.displays.map(\.stableMirrorSourceUUID), ["", virtualUUID])
     }
@@ -34,7 +31,7 @@ final class DisplayPresetMirrorTests: XCTestCase {
             displayUUID: "BUILTIN",
             arrangementX: 0,
             arrangementY: 0,
-            mirrorSourceUUID: "0000EEEE-4096-B1CF-245C-4B6900000000"
+            mirrorSourceUUID: virtualUUID
         )
         entry.clear(.arrangement)
         XCTAssertNil(entry.arrangementX)
@@ -43,11 +40,7 @@ final class DisplayPresetMirrorTests: XCTestCase {
     }
 
     func testMirrorPlanEnablesMirrorAndIsIdempotent() {
-        let virtualUUID = "0000EEEE-4096-B1CF-245C-4B6900000000"
-        let preset = DisplayPreset(name: "Remote 16:9", icon: "display", displays: [
-            DisplayPresetEntry(displayUUID: virtualUUID, connected: true, mirrorSourceUUID: ""),
-            DisplayPresetEntry(displayUUID: "BUILTIN", connected: true, mirrorSourceUUID: virtualUUID)
-        ])
+        let preset = mirroring(virtualUUID)
         let enablePlan = preset.mirrorPlan(online: ["BUILTIN", virtualUUID], currentMirrors: [:])
         XCTAssertEqual(enablePlan.unmirror, [])
         XCTAssertEqual(enablePlan.mirror, [.init(targetUUID: "BUILTIN", sourceUUID: virtualUUID)])
@@ -73,11 +66,7 @@ final class DisplayPresetMirrorTests: XCTestCase {
         XCTAssertEqual(unmirrorPlan.unmirror, ["BUILTIN"])
         XCTAssertEqual(unmirrorPlan.mirror, [])
 
-        let swapPreset = DisplayPreset(name: "iPad", icon: "ipad", displays: [
-            DisplayPresetEntry(displayUUID: virtualB, connected: true, mirrorSourceUUID: ""),
-            DisplayPresetEntry(displayUUID: "BUILTIN", connected: true, mirrorSourceUUID: virtualB)
-        ])
-        let swapPlan = swapPreset.mirrorPlan(
+        let swapPlan = mirroring(virtualB).mirrorPlan(
             online: ["BUILTIN", virtualA, virtualB],
             currentMirrors: ["BUILTIN": virtualA]
         )
