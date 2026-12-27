@@ -440,29 +440,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let dm = displayManager
         let state = sectionState
         let settings = SettingsService.shared
-        func block<V: View>(_ id: String, isOpen: @escaping () -> Bool = { true },
-                            @ViewBuilder _ content: () -> V) -> PanelBlock {
-            PanelBlock(id: id, host: hostPanelBlock(id, content), isOpen: isOpen)
-        }
 
         var blocks: [PanelBlock] = []
         for display in vis {
             let id = display.displayID
             let uuid = display.displayUUID
-            let dhead = block("dhead-\(uuid)") {
+            blocks.append(panelBlock("dhead-\(uuid)", live: true) {  // display row chevron
                 DisplayHeaderBlock(display: display, state: state)
-            }
-            dhead.liveInFlight = true   // display row chevron
-            blocks.append(dhead)
+            })
             // Each dropdown is its own block: the canvas clips content rendered once at natural height
             // (the 120Hz fix; docs/panel-resize.md). Detail blocks paint their band on the clip layer.
             let modeC = DisplayModeController(display: display, displayManager: dm)
             let profC = DisplayProfileController(display: display)
             let detailOpen = { state.expandedDisplayIDs.contains(id) }
+            func opened(_ dropdown: KeyPath<PanelSectionState, Set<CGDirectDisplayID>>) -> () -> Bool {
+                { detailOpen() && state[keyPath: dropdown].contains(id) }
+            }
             func detail<V: View>(_ sub: String, isOpen: @escaping () -> Bool,
-                                 live: Bool = false,
+                                 live: Bool = false, eager: Bool = false,
                                  @ViewBuilder _ content: () -> V) -> PanelBlock {
-                detailBlock("\(sub)-\(uuid)", isOpen: isOpen, live: live, content)
+                detailBlock("\(sub)-\(uuid)", isOpen: isOpen, live: live, eager: eager, content)
             }
             blocks.append(detail("dgroup-picture", isOpen: detailOpen) {
                 GroupHeaderBlock(title: "Picture")
@@ -470,26 +467,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dres-head", isOpen: detailOpen, live: true) {
                 ResolutionHeadBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dres-body", isOpen: {
-                detailOpen() && state.resolutionOpenIDs.contains(id)
-            }) {
+            let resolutionOpen = opened(\.resolutionOpenIDs)
+            blocks.append(detail("dres-body", isOpen: resolutionOpen) {
                 ResolutionSliderBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dres-all", isOpen: {
-                detailOpen() && state.resolutionOpenIDs.contains(id)
-                    && state.allResolutionsOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dres-all", isOpen: { resolutionOpen() && state.allResolutionsOpenIDs.contains(id) }) {
                 ResolutionFullListBlock(controller: modeC)
             })
             blocks.append(detail("dref-head", isOpen: detailOpen, live: true) {
                 RefreshHeadBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dref-body", isOpen: {
-                detailOpen() && state.refreshOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dref-body", isOpen: opened(\.refreshOpenIDs)) {
                 RefreshListBlock(controller: modeC)
             })
-            blocks += rotationBlocks(display, detailOpen: detailOpen)
+            blocks += rotationBlocks(display, headOpen: detailOpen, listOpen: opened(\.rotationOpenIDs))
             blocks.append(detail("dmode-tail", isOpen: detailOpen) {
                 ModeTailBlock(controller: modeC)
             })
@@ -499,110 +490,95 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dprof-head", isOpen: detailOpen, live: true) {
                 ProfileHeadBlock(controller: profC, state: state)
             })
-            blocks.append(detail("dprof-body", isOpen: {
-                detailOpen() && state.profileOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dprof-body", isOpen: opened(\.profileOpenIDs)) {
                 ProfileBodyBlock(controller: profC)
             })
             blocks.append(detail("dimg-head", isOpen: detailOpen, live: true) {
                 ImageHeadBlock(display: display, state: state)
             })
-            blocks.append(detail("dimg-body", isOpen: {
-                detailOpen() && state.imageOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dimg-body", isOpen: opened(\.imageOpenIDs)) {
                 ImageBodyBlock(display: display, state: state)
             })
             blocks.append(detail("dmid", isOpen: detailOpen) {
                 DetailMiddleBlock(display: display)
             })
-            blocks.append(detailBlock("dinput-head-\(uuid)", isOpen: detailOpen, live: true, eager: true) {
+            blocks.append(detail("dinput-head", isOpen: detailOpen, live: true, eager: true) {
                 InputHeadBlock(display: display, state: state)
             })
-            blocks.append(detail("dinput-body", isOpen: {
-                detailOpen() && state.inputOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dinput-body", isOpen: opened(\.inputOpenIDs)) {
                 InputBodyBlock(display: display, state: state)
             })
             blocks.append(detail("dtail", isOpen: detailOpen) {
                 DetailTailBlock(display: display)
             })
         }
-        blocks.append(block("reconnect") { ReconnectDisplaysSection() })
+        blocks.append(panelBlock("reconnect") { ReconnectDisplaysSection() })
         let visCount = vis.count
         let combinedShown = { settings.showCombinedBrightness && visCount > 1 }
-        blocks.append(block("combinedHeader", isOpen: { combinedShown() || CombinedVolumeBlock.isShown(vis) }) { CombinedHeaderBlock() })
-        blocks.append(block("combined", isOpen: combinedShown) { CombinedBrightnessView(displays: vis) })
-        blocks.append(block("combinedVolume", isOpen: { CombinedVolumeBlock.isShown(vis) }) { CombinedVolumeBlock(displays: vis) })
+        blocks.append(panelBlock("combinedHeader", isOpen: { combinedShown() || CombinedVolumeBlock.isShown(vis) }) {
+            CombinedHeaderBlock()
+        })
+        blocks.append(panelBlock("combined", isOpen: combinedShown) { CombinedBrightnessView(displays: vis) })
+        blocks.append(panelBlock("combinedVolume", isOpen: { CombinedVolumeBlock.isShown(vis) }) { CombinedVolumeBlock(displays: vis) })
         if CoreBrightnessService.shared.darkModeAvailable
             || CoreBrightnessService.shared.nightShiftAvailable
             || CoreBrightnessService.shared.trueToneAvailable {
-            blocks.append(block("effects") { ScreenEffectsView() })
+            blocks.append(panelBlock("effects") { ScreenEffectsView() })
         }
-        blocks.append(block("checkup", isOpen: { [weak dm] in !DisplayCheckupService.displays(in: dm?.displays ?? []).isEmpty }) {
+        blocks.append(panelBlock("checkup", isOpen: { [weak dm] in !DisplayCheckupService.displays(in: dm?.displays ?? []).isEmpty }) {
             CheckupRow { [weak self] in self?.openAdvancedSettings(tab: AdvancedSettingsWindowController.checkupTab) }
         })
-        blocks.append(block("presets") {
+        blocks.append(panelBlock("presets") {
             VStack(alignment: .leading, spacing: 0) {
-                SectionDivider()
-                SectionHeader(title: "Presets")
+                GroupHeaderBlock(title: "Presets", divider: true)
                 PresetListView()
             }
         })
-        let toolshead = block("toolshead") {
+        blocks.append(panelBlock("toolshead", live: true) {
             VStack(alignment: .leading, spacing: 0) {
                 SectionDivider()
                 ExpandableRowStateful(icon: "wrench.and.screwdriver.fill", iconActive: false,
                                       label: "Tools", state: state, key: \.showTools)
             }
-        }
-        toolshead.liveInFlight = true
-        blocks.append(toolshead)
+        })
         blocks += keepAwakeBlocks()
-        let toolsA = block("toolsA", isOpen: { state.showTools }) {
+        blocks.append(panelBlock("toolsA", isOpen: { state.showTools }, live: true) {  // Virtual Displays chevron
             VStack(alignment: .leading, spacing: 0) {
                 EdgeCrossingRow()
                 ExpandableRowStateful(icon: "display.2", iconActive: false,
                                       label: "Virtual Displays", state: state, key: \.showVirtualDisplays)
             }
             .padding(.leading, 8)
-        }
-        toolsA.liveInFlight = true   // Virtual Displays chevron
-        blocks.append(toolsA)
-        blocks.append(block("vdrows", isOpen: { state.showTools && state.showVirtualDisplays }) {
+        })
+        blocks.append(panelBlock("vdrows", isOpen: { state.showTools && state.showVirtualDisplays }) {
             VirtualDisplayView(openManager: { [weak self] in
-                self?.closePanel()
-                self?.advancedSettings.show(tab: AdvancedSettingsWindowController.virtualDisplaysTab)
+                self?.openAdvancedSettings(tab: AdvancedSettingsWindowController.virtualDisplaysTab)
             })
                 .padding(.leading, 16)
         })
-        let toolsB = block("toolsB", isOpen: { [weak dm] in
+        blocks.append(panelBlock("toolsB", isOpen: { [weak dm] in
             state.showTools && (dm?.displays.count ?? 0) > 1
-        }) {
+        }, live: true) {
             ExpandableRowStateful(icon: "rectangle.3.offgrid", iconActive: false,
                                   label: "Arrange Displays", state: state, key: \.showArrangement)
                 .padding(.leading, 8)
-        }
-        toolsB.liveInFlight = true
-        blocks.append(toolsB)
-        blocks.append(block("arrangerows", isOpen: { [weak dm] in
+        })
+        blocks.append(panelBlock("arrangerows", isOpen: { [weak dm] in
             state.showTools && state.showArrangement && (dm?.displays.count ?? 0) > 1
         }) {
             ArrangementView()
                 .padding(.leading, 8)
         })
-        let settingshead = block("settingshead") {
+        blocks.append(panelBlock("settingshead", live: true) {
             ExpandableRowStateful(icon: "gearshape.fill", iconActive: false,
                                   label: "Settings", state: state, key: \.showSettings)
-        }
-        settingshead.liveInFlight = true
-        blocks.append(settingshead)
-        blocks.append(block("settingsrows", isOpen: { state.showSettings }) {
+        })
+        blocks.append(panelBlock("settingsrows", isOpen: { state.showSettings }) {
             SettingsView(openAdvancedSettings: { [weak self] in self?.openAdvancedSettings() })
             .padding(.leading, 8)
         })
 
-        let footer = block("footer") { PanelFooterBlock() }
-        canvas.setBlocks(blocks, footer: footer)
+        canvas.setBlocks(blocks, footer: panelBlock("footer") { PanelFooterBlock() })
         canvas.snapToTargets()
     }
 
@@ -831,40 +807,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 // MARK: - Panel window
 
 extension AppDelegate {
-    private func detailBlock<V: View>(_ id: String, isOpen: @escaping () -> Bool, live: Bool,
-                                      eager: Bool = false,
-                                      @ViewBuilder _ content: () -> V) -> PanelBlock {
-        let b = PanelBlock(id: id, host: hostPanelBlock(id, eager: eager) { content().padding(.leading, 4) },
-                           isOpen: isOpen)
-        b.banded = true
+    /// `live` and `eager`: PanelBlock.liveInFlight and hostPanelBlock.
+    private func panelBlock<V: View>(_ id: String, isOpen: @escaping () -> Bool = { true },
+                                     live: Bool = false, eager: Bool = false,
+                                     @ViewBuilder _ content: () -> V) -> PanelBlock {
+        let b = PanelBlock(id: id, host: hostPanelBlock(id, eager: eager, content), isOpen: isOpen)
         b.liveInFlight = live
         return b
     }
 
-    /// Keep Awake row and time limits (#274). Built here: rebuildBlocksIfNeeded is at its length cap.
+    private func detailBlock<V: View>(_ id: String, isOpen: @escaping () -> Bool, live: Bool = false,
+                                      eager: Bool = false,
+                                      @ViewBuilder _ content: () -> V) -> PanelBlock {
+        let b = panelBlock(id, isOpen: isOpen, live: live, eager: eager) { content().padding(.leading, 4) }
+        b.banded = true
+        return b
+    }
+
+    /// Keep Awake row and time limits (#274).
     private func keepAwakeBlocks() -> [PanelBlock] {
         guard !KeepAwakeService.isDisabledByPolicy else { return [] }
         let state = sectionState
-        let row = PanelBlock(id: "keepawake", host: hostPanelBlock("keepawake") {
-            KeepAwakeRow(state: state).padding(.leading, 8)
-        }, isOpen: { state.showTools })
-        row.liveInFlight = true   // chevron
-        let list = PanelBlock(id: "keepawake-times", host: hostPanelBlock("keepawake-times") {
-            KeepAwakeTimesBlock(state: state).padding(.leading, 8)
-        }, isOpen: { state.showTools && state.showKeepAwakeTimes })
-        return [row, list]
+        return [
+            panelBlock("keepawake", isOpen: { state.showTools }, live: true) {  // chevron
+                KeepAwakeRow(state: state).padding(.leading, 8)
+            },
+            panelBlock("keepawake-times", isOpen: { state.showTools && state.showKeepAwakeTimes }) {
+                KeepAwakeTimesBlock(state: state).padding(.leading, 8)
+            }
+        ]
     }
 
-    /// Rotation row head and list (#258). Built here: rebuildBlocksIfNeeded is at its length cap.
-    private func rotationBlocks(_ display: DisplayInfo, detailOpen: @escaping () -> Bool) -> [PanelBlock] {
-        let id = display.displayID, uuid = display.displayUUID, state = sectionState
+    /// Rotation row head and list (#258).
+    private func rotationBlocks(_ display: DisplayInfo, headOpen: @escaping () -> Bool,
+                                listOpen: @escaping () -> Bool) -> [PanelBlock] {
+        let uuid = display.displayUUID, state = sectionState
         let controller = RotationController(display: display, displayManager: displayManager)
-        let listOpen = { detailOpen() && state.rotationOpenIDs.contains(id) }
         return [
-            detailBlock("drot-head-\(uuid)", isOpen: detailOpen, live: true) {
+            detailBlock("drot-head-\(uuid)", isOpen: headOpen, live: true) {
                 RotationHeadBlock(controller: controller, state: state)
             },
-            detailBlock("drot-body-\(uuid)", isOpen: listOpen, live: false) {
+            detailBlock("drot-body-\(uuid)", isOpen: listOpen) {
                 RotationListBlock(controller: controller)
             }
         ]
