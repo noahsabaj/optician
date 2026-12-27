@@ -25,14 +25,7 @@ struct ShortcutSettings {
     /// Last assignment wins across static actions and presets. Returns whether presets changed,
     /// so the caller saves them before rebuilding registrations.
     mutating func assign(_ shortcut: KeyboardShortcut?, to action: Action, presets: inout [DisplayPreset]) -> Bool {
-        var changedPresets = false
-        if let shortcut {
-            clearStaticConflicts(with: shortcut)
-            for index in presets.indices where presets[index].shortcut?.sameKeys(as: shortcut) == true {
-                presets[index].shortcut = nil
-                changedPresets = true
-            }
-        }
+        let changedPresets = clearConflicts(with: shortcut, in: &presets)
         store(shortcut, for: action)
         return changedPresets
     }
@@ -40,21 +33,18 @@ struct ShortcutSettings {
     /// False for a deleted preset, without taking its combo from anyone.
     mutating func assign(_ shortcut: KeyboardShortcut?, toPresetID id: UUID, presets: inout [DisplayPreset]) -> Bool {
         guard let index = presets.firstIndex(where: { $0.id == id }) else { return false }
-        if let shortcut {
-            clearStaticConflicts(with: shortcut)
-            for other in presets.indices where presets[other].id != id
-                && presets[other].shortcut?.sameKeys(as: shortcut) == true {
-                presets[other].shortcut = nil
-            }
-        }
+        _ = clearConflicts(with: shortcut, in: &presets)
         presets[index].shortcut = shortcut
         return true
     }
 
-    private mutating func clearStaticConflicts(with shortcut: KeyboardShortcut) {
-        for action in Action.allCases where shortcuts[action]?.sameKeys(as: shortcut) == true {
-            store(nil, for: action)
-        }
+    /// Takes the keys from whoever holds them. Returns whether that was a preset.
+    private mutating func clearConflicts(with shortcut: KeyboardShortcut?, in presets: inout [DisplayPreset]) -> Bool {
+        guard let shortcut else { return false }
+        for action in Action.allCases where shortcuts[action]?.sameKeys(as: shortcut) == true { store(nil, for: action) }
+        let holders = presets.indices.filter { presets[$0].shortcut?.sameKeys(as: shortcut) == true }
+        for index in holders { presets[index].shortcut = nil }
+        return !holders.isEmpty
     }
 
     private mutating func store(_ shortcut: KeyboardShortcut?, for action: Action) {
