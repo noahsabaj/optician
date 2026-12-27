@@ -120,6 +120,7 @@ struct GroupHeaderBlock: View {
 /// Ends Color, holds Brightness, opens Connection, whose Input row is its own dropdown block.
 struct DetailMiddleBlock: View {
     @ObservedObject var display: DisplayInfo
+    @ObservedObject private var abilities = DisplayAbilities.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

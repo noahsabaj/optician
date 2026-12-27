@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Expandable section, 11 software gamma/image sliders, mirroring BetterDisplay's Image Adjustment panel.
 struct ImageAdjustmentView: View {
-    // Not observed: nothing here changes with it, and brightness publishes on every step.
     let display: DisplayInfo
     /// Whether the parent section is expanded. The view stays instantiated when collapsed (a curtain), so the
     /// apply side effect keys off this, not onAppear/onDisappear.

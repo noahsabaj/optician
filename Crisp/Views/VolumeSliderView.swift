@@ -40,7 +40,7 @@ struct VolumeSliderView: View {
         .padding(.vertical, 4)
         .background {
             ForEach(displays) { display in
-                LevelProbe(display: display, level: \.volume) {
+                LevelProbe(levels: display.levels, level: \.volume) {
                     if !isDragging { localVolume = averageVolume }
                 }
             }

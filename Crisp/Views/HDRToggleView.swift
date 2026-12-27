@@ -5,6 +5,7 @@ import AppKit
 /// the built-in never shows it, as in System Settings.
 struct HDRToggleView: View {
     @ObservedObject var display: DisplayInfo
+    @ObservedObject private var abilities = DisplayAbilities.shared
     @State private var isOn: Bool = false
     /// A user HDR request not yet settled by setHDRPreference. Resyncs skip while it's in flight so a
     /// reconfiguration can't overwrite it with stale state.

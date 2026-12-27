@@ -22,7 +22,7 @@ Gamma adjustments and the software brightness factor are both persisted under th
 
 ## Extra Brightness (EDR boost)
 
-Brightness above 100% maps to an EDR overlay factor on the built-in (`EDROverlayManager`) or a display-transfer-table factor on externals (`BrightnessBoostMath.externalBoostCeiling`; externals don't get an EDR overlay), switching an external into HDR mode first if it isn't already.
+Brightness above 100% maps to an EDR overlay factor on the built-in (`EDROverlayManager`) or a display-transfer-table factor on externals (`BrightnessBoostMath.externalBoostCeilingLuminance`; externals don't get an EDR overlay), switching an external into HDR mode first if it isn't already.
 
 The EDR overlay is a fullscreen, invisible, click-through window per display showing a uniform EDR color (value > 1.0) through a `CAMetalLayer` with a "multiply" compositing filter. WindowServer only honors that filter while the window keeps presenting: about a second after the last present it promotes the window to direct scanout and drops the filter, which would show the raw near-white EDR clear color. So the overlay renders continuously at 5 fps for as long as it exists, not just when the factor changes, and it sits at the shielding level (`CGShieldingWindowLevel`) so WindowServer's idle-promotion never gets a chance to matter; this is the same technique the open-source BrightIntosh uses.
 

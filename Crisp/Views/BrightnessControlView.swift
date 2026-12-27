@@ -7,10 +7,9 @@ import SwiftUI
 
 struct BrightnessControlPicker: View {
     @ObservedObject var display: DisplayInfo
-    @State private var routeChanges = 0
+    @ObservedObject private var abilities = DisplayAbilities.shared
 
     var body: some View {
-        _ = routeChanges
         let row = BrightnessService.shared.brightnessControlRow(for: display)
         return Group {
             if row.visible {
@@ -30,9 +29,6 @@ struct BrightnessControlPicker: View {
                     .fixedSize()
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: BrightnessService.routeChanged)) { _ in
-            routeChanges += 1
         }
     }
 

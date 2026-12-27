@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 // The three tabs of the Advanced Settings window. A setting goes here when Crisp works fully without it
@@ -441,8 +440,7 @@ private struct SelectionNotch: Shape {
 /// preset, the volume slider, and settings that belong with a panel control (Smooth
 /// Scaling with the resolution slider, Image Adjustment).
 private struct AdvancedDisplayPage: View {
-    // Not observed: brightness and volume publish on every step, and would rebuild every menu here with them.
-    let display: DisplayInfo
+    @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @StateObject private var modes: DisplayModeController
     @StateObject private var color: DisplayProfileController
@@ -452,8 +450,7 @@ private struct AdvancedDisplayPage: View {
     /// Bumped on every display reconfiguration (an HDR flip fires one): macOS offers "Automatically adjust
     /// brightness" on an HDR external only while HDR is on.
     @State private var screenChanges = 0
-    /// Bumped when the display changes in a way this page shows.
-    @State private var displayChanges = 0
+    @ObservedObject private var abilities = DisplayAbilities.shared
 
     init(display: DisplayInfo, displayManager: DisplayManager) {
         self.display = display
@@ -463,8 +460,7 @@ private struct AdvancedDisplayPage: View {
     }
 
     var body: some View {
-        _ = displayChanges
-        return Form {
+        Form {
             Section {
                 resolutionPicker
                 if let group = modes.currentGroup, group.hasMultipleRates {
@@ -570,15 +566,6 @@ private struct AdvancedDisplayPage: View {
             reload()
             Task { await color.loadProfiles() }
         }
-        .onReceive(
-            Publishers.Merge3(
-                display.$isMain.dropFirst().map { _ in },
-                display.$ddcOff.dropFirst().map { _ in },
-                display.$volumeSupported.dropFirst().map { _ in }
-            )
-            .merge(with: NotificationCenter.default.publisher(for: BrightnessService.routeChanged).map { _ in })
-            .receive(on: RunLoop.main)  // the new value is in place only after it is published
-        ) { displayChanges += 1 }
     }
 
     private var resolutionPicker: some View {
@@ -626,6 +613,7 @@ private struct AdvancedInputPicker: View {
     @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @ObservedObject private var service = InputSwitchService.shared
+    @ObservedObject private var abilities = DisplayAbilities.shared
     @StateObject private var choice = InputChoice()
 
     private var uuid: String { display.displayUUID }

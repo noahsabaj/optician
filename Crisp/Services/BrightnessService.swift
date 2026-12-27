@@ -219,6 +219,7 @@ final class BrightnessService: @unchecked Sendable {
                 UserDefaults.standard.set(Int(result.max), forKey: Self.maxPrefix + uuid)
             }
             if firstRead {
+                Self.brightnessRouteChanged()
                 Self.log.notice("display \(displayID, privacy: .public): DDC brightness read ok \(result.current, privacy: .public)/\(result.max, privacy: .public), brightness over DDC")
             }
             let brightness = DDCService.percent(raw: result.current, max: result.max)
@@ -641,12 +642,7 @@ extension BrightnessService {
     func ddcOffChanged(_ off: Bool, for display: DisplayInfo) {
         invalidateDDCTopology(for: [display.displayID])
         let choseSoftware = ddcAvailableLock.withLock { forcedSoftwareUUIDs.contains(display.displayUUID) }
-        if choseSoftware {
-            display.objectWillChange.send()
-            Self.brightnessRouteChanged()
-        } else {
-            applyRoute(software: off, for: display)
-        }
+        if choseSoftware { Self.brightnessRouteChanged() } else { applyRoute(software: off, for: display) }
     }
 
     @MainActor
@@ -681,13 +677,12 @@ extension BrightnessService {
         }
         // Keep the boost overlay in step with the route change, as setBrightness does.
         BrightnessBoostService.shared.syncOverlay(for: display)
-        display.objectWillChange.send()
         Self.brightnessRouteChanged()
     }
 
     // MARK: - Brightness Control row
 
-    /// Posted on main when HDR, a fallback or a first good write changes what the Brightness Control row shows.
+    /// Posted on main when HDR, a fallback or a first good read or write changes what DDC can do for a display.
     static let routeChanged = Notification.Name("crisp.brightnessRouteChanged")
 
     private static func brightnessRouteChanged() {

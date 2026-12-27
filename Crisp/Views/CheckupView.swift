@@ -54,7 +54,6 @@ struct CheckupTab: View {
 }
 
 private struct CheckupSection: View {
-    // Not observed: brightness and volume publish on every step, and would redraw the whole window with them.
     let display: DisplayInfo
     let news: Set<CheckupFinding.Topic>
     @ObservedObject private var monitor = CheckupMonitor.shared

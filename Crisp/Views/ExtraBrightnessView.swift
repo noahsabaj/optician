@@ -5,6 +5,7 @@ import AppKit
 /// (built-in XDR, HDR externals). On an external in SDR, enabling also switches it to HDR.
 struct ExtraBrightnessView: View {
     @ObservedObject var display: DisplayInfo
+    @ObservedObject private var abilities = DisplayAbilities.shared
     @State private var isOn: Bool = false
 
     var body: some View {
@@ -18,7 +19,7 @@ struct ExtraBrightnessView: View {
                 isOn = BrightnessBoostService.shared.isEnabled(for: display)
             }
             // Catches the same auto-disable while the panel stays open, once maxBrightness collapses to 100.
-            .onChange(of: display.maxBrightness) { _, newValue in
+            .onReceive(display.levels.$maxBrightness) { newValue in
                 guard isOn, newValue <= 100.5, !BrightnessBoostService.shared.isEnabled(for: display) else { return }
                 isOn = false
             }

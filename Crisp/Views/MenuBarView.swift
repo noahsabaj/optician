@@ -162,9 +162,9 @@ extension View {
         panelRowPress(guarded: guarded, action).rowButton(action)
     }
 
-    /// What VoiceOver says for a row that opens in place.
-    func disclosureLabel(_ name: String, isExpanded: Bool) -> some View {
-        accessibilityLabel(isExpanded ? "\(name), expanded" : "\(name), collapsed")
+    /// What VoiceOver says for a row that opens in place. Texts, which are looked up only when it asks.
+    func disclosureLabel(_ name: Text, isExpanded: Bool) -> some View {
+        accessibilityLabel(isExpanded ? Text("\(name), expanded") : Text("\(name), collapsed"))
     }
 
     /// The inset of every row of the panel.
@@ -188,6 +188,21 @@ extension View {
     NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
         .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
         .share()
+
+/// Observed by the views that show what a display can do (DDC, inputs, HDR, Extra Brightness): the services answer
+/// that when asked and publish nothing. Draws them again when the answer can have changed.
+@MainActor
+final class DisplayAbilities: ObservableObject {
+    static let shared = DisplayAbilities()
+    private var changes: AnyCancellable?
+
+    private init() {
+        let center = NotificationCenter.default
+        changes = center.publisher(for: BrightnessService.routeChanged)
+            .merge(with: center.publisher(for: .crispPanelDidOpen), screensSettled)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+}
 
 private struct PanelRowPress: ViewModifier {
     let guarded: Bool
@@ -338,7 +353,7 @@ struct ExpandableRow: View {
         // Hover highlight only; the native "Other Networks" header stays flat when expanded (just the chevron
         // rotates).
         .panelRowButton(toggle)
-        .disclosureLabel(String(localized: label), isExpanded: isExpanded)
+        .disclosureLabel(Text(label), isExpanded: isExpanded)
         .accessibilityValue(subtitle ?? "")
         .accessibilityHint("Click to expand or collapse this section")
     }
@@ -564,7 +579,7 @@ struct DisplayRowView: View {
             }
         }
         .rowButton(onToggleExpand)
-        .disclosureLabel(String(localized: "Display: \(display.name)") + (display.isMain ? String(localized: ", main display") : ""),
+        .disclosureLabel(display.isMain ? Text("Display: \(display.name)") + Text(", main display") : Text("Display: \(display.name)"),
                          isExpanded: isExpanded)
         .accessibilityValue(subtitle ?? "")
         .accessibilityHint("Click to expand the control panel")

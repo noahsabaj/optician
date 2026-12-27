@@ -18,9 +18,13 @@ Control Center's brightness slider grew on macOS 27: measured on its display pan
 
 The system .secondary color measures roughly 3.9:1 contrast on the light popover background, below the 4.5:1 WCAG AA minimum required at caption sizes. Dark mode measures roughly 5.8:1, comfortably within range, so secondaryReadable keeps the system color in dark mode and only overrides light mode, substituting NSColor(white: 0.40), which measures roughly 5.4:1 on the panel's 245-251 light material.
 
-## DisplayModeController: mode relay
+## DisplayLevels: what moves during a fade
 
-The mode relay in DisplayModeController's init subscribes only to display.$currentDisplayMode and display.$availableModes, not the whole DisplayInfo, because DisplayInfo's brightness publishes at roughly 125Hz during a click-glide, and re-rendering six hosting views per step, each regrouping a high-refresh monitor's roughly 100-mode list, was the source of the glide's jank.
+Brightness, its ceiling and volume publish at up to 125 Hz during a fade or a drag, and SwiftUI redraws every view that observes the object they are on. They are on `DisplayInfo.levels`, which only the sliders observe. Measured 2026-12-26 with one monitor and every section of the menu opened once, one step of a fade took 77 million CPU instructions with the levels on `DisplayInfo` itself and 13 million apart from it, the menu closed in both cases; with the Displays page of Advanced Settings open, 146 and 29 million.
+
+What a view shows about DDC, inputs, HDR and Extra Brightness is asked from services that publish nothing, and the next brightness step used to refresh it by accident. Those views observe `DisplayAbilities`, which tells them when to ask again.
+
+`DisplayModeController` relays only `currentDisplayMode` and `availableModes`: its cached lists follow those two, and each relay redraws six hosting views, some with a list of about 100 modes.
 
 ## DisplayModeListView: beyond-cap resolutions
 

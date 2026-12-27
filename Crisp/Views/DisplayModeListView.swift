@@ -34,9 +34,8 @@ final class DisplayModeController: ObservableObject {
     init(display: DisplayInfo, displayManager: DisplayManager) {
         self.display = display
         self.displayManager = displayManager
-        // Relay only mode/availableModes changes, or brightness click-glide re-renders every block.
-        // dropFirst(2) skips the initial replay both publishers emit on subscribe.
-        // Measured: see docs/ui-notes.md (DisplayModeController: mode relay)
+        // Only what the cached lists follow: each relay redraws every resolution block (docs/ui-notes.md,
+        // DisplayLevels). dropFirst(2) skips the initial replay both publishers emit on subscribe.
         displayRelay = display.$currentDisplayMode.map { _ in }
             .merge(with: display.$availableModes.map { _ in })
             .dropFirst(2)

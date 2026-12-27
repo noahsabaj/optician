@@ -66,19 +66,20 @@ private let brightnessStep = 10.0
 
 /// Observes one display's level so a slider follows the real per-frame fade. Zero-sized.
 struct LevelProbe: View {
-    @ObservedObject var display: DisplayInfo
-    let level: KeyPath<DisplayInfo, Double>
+    @ObservedObject var levels: DisplayLevels
+    let level: KeyPath<DisplayLevels, Double>
     let onChange: () -> Void
 
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
-            .onChange(of: display[keyPath: level]) { _, _ in onChange() }
+            .onChange(of: levels[keyPath: level]) { _, _ in onChange() }
     }
 }
 
 struct BrightnessSliderView: View {
-    @ObservedObject var display: DisplayInfo
+    let display: DisplayInfo
+    @ObservedObject private var levels: DisplayLevels
     @Environment(\.inSettingsWindow) private var inForm
     @State private var localBrightness: Double = 50
     @State private var press = SliderPress()
@@ -90,6 +91,11 @@ struct BrightnessSliderView: View {
     /// shows the mode row on every slider. No Settings row on purpose.
     static let showControlMode = UserDefaults.standard.bool(forKey: "crisp.showBrightnessControlMode")
 
+    init(display: DisplayInfo) {
+        self.display = display
+        levels = display.levels
+    }
+
     var body: some View {
         VStack(spacing: 2) {
             // Never in Advanced Settings, not even with the debug switch.
@@ -98,7 +104,7 @@ struct BrightnessSliderView: View {
             HStack(spacing: 8) {
                 BrightnessStepButton(systemName: "sun.min.fill") { step(-brightnessStep) }
 
-                Slider(value: $localBrightness, in: 0...display.maxBrightness) { editing in
+                Slider(value: $localBrightness, in: 0...levels.maxBrightness) { editing in
                     if editing {
                         press.began()
                     } else if press.ended() {
@@ -118,14 +124,14 @@ struct BrightnessSliderView: View {
                 .modifier(BoostTintModifier(progress: localBrightness > 100.5 ? 1 : 0))
                 .animation(.easeInOut(duration: 0.3), value: localBrightness > 100.5)
                 .overlay {
-                    if display.maxBrightness > 100 {
+                    if levels.maxBrightness > 100 {
                         GeometryReader { geo in
                             // Notch at 100%: the track to its right is Extra Brightness.
                             // ponytail: inset is eyeballed for .small; retune if it
                             // drifts off the thumb center at 100.
                             let inset: CGFloat = 10
                             let usable = geo.size.width - inset * 2
-                            let x = inset + usable * 100.0 / display.maxBrightness
+                            let x = inset + usable * 100.0 / levels.maxBrightness
                             RoundedRectangle(cornerRadius: 0.75)
                                 .fill(Color.secondary.opacity(0.55))
                                 .frame(width: 1.5, height: 8)
@@ -172,7 +178,7 @@ struct BrightnessSliderView: View {
         .onReceive(NotificationCenter.default.publisher(for: BrightnessService.routeChanged)) { _ in
             updateDDCStatus()
         }
-        .onChange(of: display.brightness) { _, newValue in
+        .onChange(of: levels.brightness) { _, newValue in
             // External change (fade, keys, another app): NSSlider doesn't interpolate, so track every fade
             // step with a low threshold.
             if press.follows(newValue, thumb: localBrightness), abs(newValue - localBrightness) >= 0.1 {
@@ -330,7 +336,7 @@ struct CombinedBrightnessView: View {
         .background {
             // Mirrors the displays' real brightness so the handle glides in sync; skipped while dragging.
             ForEach(displays) { display in
-                LevelProbe(display: display, level: \.brightness) {
+                LevelProbe(levels: display.levels, level: \.brightness) {
                     let average = averageBrightness
                     if press.follows(average, thumb: combinedBrightness) { combinedBrightness = average }
                 }

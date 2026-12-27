@@ -3,6 +3,22 @@ import CoreGraphics
 import IOKit
 import AppKit
 
+/// What moves at every step of a fade or a drag, up to 125 times a second. Apart from the display, so that only a
+/// view that shows a level is drawn again with it.
+@MainActor
+final class DisplayLevels: ObservableObject {
+    @Published fileprivate(set) var brightness: Double
+    /// 100 normally; above 100 while Extra Brightness is on, where 100...maxBrightness maps to the EDR
+    /// overlay boost.
+    @Published fileprivate(set) var maxBrightness = 100.0
+    @Published fileprivate(set) var volume: Double
+
+    fileprivate init(brightness: Double, volume: Double) {
+        self.brightness = brightness
+        self.volume = volume
+    }
+}
+
 @MainActor
 class DisplayInfo: ObservableObject, Identifiable {
     nonisolated var id: CGDirectDisplayID { displayID }
@@ -14,15 +30,25 @@ class DisplayInfo: ObservableObject, Identifiable {
     @Published var bounds: CGRect
     @Published var pixelWidth: Int
     @Published var pixelHeight: Int
-    @Published var brightness: Double {
-        didSet { persistBrightnessIfNeeded() }
+    let levels: DisplayLevels
+    var brightness: Double {
+        get { levels.brightness }
+        set {
+            levels.brightness = newValue
+            persistBrightnessIfNeeded()
+        }
     }
     private var persistedBrightness: Double?
-    /// 100 normally; above 100 while Extra Brightness is on, where 100...maxBrightness maps to the EDR
-    /// overlay boost.
-    @Published var maxBrightness: Double = 100.0
-    @Published var volume: Double = 0 {
-        didSet { persistVolumeIfNeeded() }
+    var maxBrightness: Double {
+        get { levels.maxBrightness }
+        set { levels.maxBrightness = newValue }
+    }
+    var volume: Double {
+        get { levels.volume }
+        set {
+            levels.volume = newValue
+            persistVolumeIfNeeded()
+        }
     }
     private var persistedVolume: Double?
     /// True once a DDC read of VCP 0x62 succeeded. Gates the volume slider and key routing.
@@ -97,12 +123,11 @@ class DisplayInfo: ObservableObject, Identifiable {
         let uuid = CGHelpers.uuidString(for: displayID)
         self.uuid = uuid
         let seed = uuid.flatMap { SettingsService.shared.brightness(forDisplayUUID: $0) }
-        self.brightness = seed ?? 50.0
         self.persistedBrightness = seed
         // Same for volume: a monitor whose first reads fail must not sit at 0, where Volume Up would write 6.
         let volumeSeed = builtin ? nil : uuid.flatMap { SettingsService.shared.volume(forDisplayUUID: $0) }
-        self.volume = volumeSeed ?? 0
         self.persistedVolume = volumeSeed
+        self.levels = DisplayLevels(brightness: seed ?? 50.0, volume: volumeSeed ?? 0)
         self.availableModes = []
         self.currentDisplayMode = DisplayMode.currentMode(for: displayID, findingVariable: false)  // see loadDetails
         let vendor = CGDisplayVendorNumber(displayID)
