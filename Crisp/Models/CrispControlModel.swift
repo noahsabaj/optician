@@ -415,7 +415,7 @@ enum CrispControlModel {
         guard request.command == .setRotation else {
             return .init(response: .init(rotation: .init(displayID: display.id, degrees: current)))
         }
-        guard let degrees = request.rotation, [0, 90, 180, 270].contains(degrees) else {
+        guard let degrees = request.rotation, rotations.contains(degrees) else {
             throw Refusal("rotation must be 0, 90, 180 or 270")
         }
         return .init(
@@ -502,6 +502,7 @@ enum CrispControlModel {
         return .init(virtualDisplayChange: .init(id: virtual.id, enabled: enabled))
     }
 
+    static let rotations = [0, 90, 180, 270]
     static let virtualWidths = 640...8192
     static let virtualHeights = 480...8192
     static let virtualRefreshRates: [Double] = [50, 60, 75, 120, 144]
@@ -780,7 +781,7 @@ enum CrispControlCLIModel {
             ones beside it move to stay beside it. Asking for the rotation it is already
             at succeeds and changes nothing. The reply comes after the window server has
             answered.
-            """, read: word { $0.rotation = Int($1); return [0, 90, 180, 270].contains($0.rotation) }),
+            """, read: word { $0.rotation = Int($1); return $0.rotation.map(CrispControlModel.rotations.contains) == true }),
         Entry("brightness get <display>", .getBrightness, "Read brightness and its live maximum"),
         Entry("brightness set <display> <percent>", .setBrightness, "Set brightness", """
             <percent> is 0-100, or up to maxBrightness while Extra Brightness is enabled
