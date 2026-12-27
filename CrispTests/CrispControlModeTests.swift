@@ -27,7 +27,7 @@ final class CrispControlModeTests: XCTestCase {
     }
 
     private func handle(_ request: String, displays: [CrispControlDisplay]? = nil) -> CrispControlResult {
-        CrispControlModel.handle(Data(request.utf8), displays: displays ?? [display], modes: { $0 == 7 ? self.modes : nil })
+        CrispControlModel.handle(request, displays: displays ?? [display], modes: { $0 == 7 ? self.modes : nil })
     }
 
     func testASizePicksHiDPIAndKeepsTheRefreshRateUnlessTold() {

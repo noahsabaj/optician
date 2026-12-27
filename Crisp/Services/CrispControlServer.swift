@@ -4,6 +4,8 @@ import os
 
 @MainActor
 final class CrispControlServer {
+    private typealias Refusal = CrispControlModel.Refusal
+
     private nonisolated static let requestLimit = 8 * 1_024
     /// Same-user clients only: these bound a runaway script, not an attacker. A connection holds a pool
     /// thread until answered, and the per-recv timeout alone lets a client trickle bytes.
@@ -13,6 +15,11 @@ final class CrispControlServer {
     private let displayManager: DisplayManager
     private let acceptQueue = DispatchQueue(label: "com.crisp.app.control", qos: .utility)
     private var listenerFD: Int32 = -1
+    /// Connection changes run one at a time: two disconnects for the last two displays both passed the
+    /// last-screen guard and blacked out every screen, and two virtual display ons would each create it.
+    /// Brightness and HDR stay concurrent, since a reconnect can hold the line for seconds. Not the toggle
+    /// service's queue: an operation in this one waits for that one.
+    private let connectionQueue = DisplayConnectionQueue()
 
     init(displayManager: DisplayManager) { self.displayManager = displayManager }
 
@@ -20,40 +27,28 @@ final class CrispControlServer {
     /// crispctl's checks and serialisation.
     private(set) static weak var running: CrispControlServer?
 
-    func handle(_ request: CrispControlRequest) async -> CrispControlResponse {
-        guard let data = try? JSONEncoder().encode(request) else { return .failure("invalid request") }
-        let reply = await response(to: data)
-        return (try? JSONDecoder().decode(CrispControlResponse.self, from: reply)) ?? .failure("response decoding failed")
+    /// nil is a request that could not be decoded.
+    func handle(_ request: CrispControlRequest?) async -> CrispControlResponse {
+        guard request?.command.changesConnection == true else { return await reply(to: request) }
+        return await connectionQueue.run { await self.reply(to: request) }
     }
 
     func start() throws {
         Self.running = self
         guard listenerFD == -1 else { return }
-        let path = CrispControlSocket.path
-        guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
-            throw ServerError("control socket path is too long")
-        }
-        try Self.removeOwnedSocket(path)
+        try CrispControlSocket.checkPath()
+        try Self.removeOwnedSocket()
         let listener = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard listener >= 0 else { throw Self.failure("socket") }
+        guard listener >= 0 else { throw CrispControlSocket.failed("socket") }
         do {
-            var address = sockaddr_un()
-            address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-            address.sun_family = sa_family_t(AF_UNIX)
-            withUnsafeMutableBytes(of: &address.sun_path) { bytes in
-                path.withCString { bytes.baseAddress?.copyMemory(from: $0, byteCount: path.utf8.count + 1) }
+            guard CrispControlSocket.withAddress({ Darwin.bind(listener, $0, $1) }) == 0 else {
+                throw CrispControlSocket.failed("bind")
             }
-            let bound = withUnsafePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
-            }
-            guard bound == 0 else { throw Self.failure("bind") }
-            guard Darwin.chmod(path, S_IRUSR | S_IWUSR) == 0 else { throw Self.failure("chmod") }
-            guard Darwin.listen(listener, 8) == 0 else { throw Self.failure("listen") }
+            guard Darwin.chmod(CrispControlSocket.path, S_IRUSR | S_IWUSR) == 0 else { throw CrispControlSocket.failed("chmod") }
+            guard Darwin.listen(listener, 8) == 0 else { throw CrispControlSocket.failed("listen") }
         } catch {
             Darwin.close(listener)
-            try? Self.removeOwnedSocket(path)
+            try? Self.removeOwnedSocket()
             throw error
         }
         listenerFD = listener
@@ -65,7 +60,7 @@ final class CrispControlServer {
         Darwin.shutdown(listenerFD, SHUT_RDWR)
         Darwin.close(listenerFD)
         listenerFD = -1
-        try? Self.removeOwnedSocket(CrispControlSocket.path)
+        try? Self.removeOwnedSocket()
     }
 
     private nonisolated func acceptConnections(_ listener: Int32) {
@@ -80,7 +75,8 @@ final class CrispControlServer {
                 default: return  // stop() closed the listener
                 }
             }
-            guard Self.configure(client), Self.isCurrentUser(client), Self.admit() else {
+            guard CrispControlSocket.configure(client, receiveTimeout: 2),
+                  CrispControlSocket.peerIsCurrentUser(client), Self.admit() else {
                 Darwin.close(client)
                 continue
             }
@@ -95,40 +91,33 @@ final class CrispControlServer {
     }
 
     private nonisolated func serve(_ client: Int32) async {
-        let data: Data
-        switch Self.read(client) {
-        case let .frame(request): data = await response(to: request)
-        case let .failure(message): data = CrispControlModel.encode(.failure(message))
-        case .incomplete: data = CrispControlModel.encode(.failure("request read failed"))
+        let deadline = DispatchTime.now() + Self.readDeadline
+        let response: CrispControlResponse
+        do throws(CrispControlSocket.Failure) {
+            let data = try CrispControlSocket.read(from: client, maximumBytes: Self.requestLimit) { error in
+                if error != nil { return "request read failed" }
+                return DispatchTime.now() >= deadline ? "request read timed out" : nil
+            }
+            response = await handle(try? JSONDecoder().decode(CrispControlRequest.self, from: data))
+        } catch {
+            response = .failure(error.message)
         }
-        Self.write(data, to: client)
+        try? CrispControlSocket.write(CrispControlModel.encode(response), to: client)
     }
 
-    /// Connection changes run one at a time: two disconnects for the last two displays both passed the
-    /// last-screen guard and blacked out every screen, and two virtual display ons would each create it.
-    /// Brightness and HDR stay concurrent, since a reconnect can hold the line for seconds.
-    private var connectionChain: Task<Void, Never>?
-
-    private func response(to request: Data) async -> Data {
-        guard Self.changesConnection(request) else { return await reply(to: request) }
-        let previous = connectionChain
-        let task = Task { @MainActor in
-            await previous?.value
-            return await self.reply(to: request)
-        }
-        connectionChain = Task { _ = await task.value }
-        return await task.value
+    private func reply(to request: CrispControlRequest?) async -> CrispControlResponse {
+        var response: CrispControlResponse
+        do throws(Refusal) { response = try await answer(request) } catch { response = .failure(error.message) }
+        response.error = response.error.map(branded)
+        return response
     }
 
-    private nonisolated static func changesConnection(_ request: Data) -> Bool {
-        switch (try? JSONDecoder().decode(CrispControlRequest.self, from: request))?.command {
-        case .connectDisplay, .disconnectDisplay, .toggleDisplay, .setInput, .setVirtualDisplay,
-             .createVirtualDisplay, .reconfigureVirtualDisplay, .removeVirtualDisplay: return true
-        default: return false
-        }
+    private func online(_ id: UInt32) throws(Refusal) -> DisplayInfo {
+        guard let display = displayManager.displays.withID(id) else { throw Refusal("display not found") }
+        return display
     }
 
-    private func reply(to request: Data) async -> Data {
+    private func answer(_ request: CrispControlRequest?) async throws(Refusal) -> CrispControlResponse {
         let managedDisplays = displayManager.displays
         let boostService = BrightnessBoostService.shared
         let displays = managedDisplays.map(Self.listed)
@@ -146,41 +135,25 @@ final class CrispControlServer {
             request,
             displays: displays + held,
             hdrState: { id in
-                guard let display = managedDisplays.first(where: { $0.displayID == id }),
-                      let enabled = boostService.hdrState(for: display, expectedUUID: display.displayUUID)
-                else { return nil }
-                return CrispControlHDRState(
-                    displayID: id,
-                    enabled: enabled
-                )
+                managedDisplays.withID(id).flatMap { boostService.hdrState(for: $0, expectedUUID: $0.displayUUID) }
+                    .map { CrispControlHDRState(displayID: id, enabled: $0) }
             },
-            hdrMutationUUID: { id in
-                managedDisplays.first(where: { $0.displayID == id })
-                    .flatMap { boostService.uniqueDisplayUUID(for: $0) }
-            },
+            hdrMutationUUID: { id in managedDisplays.withID(id).flatMap { boostService.uniqueDisplayUUID(for: $0) } },
             brightnessBoostState: { id in
-                guard let display = managedDisplays.first(where: { $0.displayID == id }) else { return nil }
-                return CrispControlBrightnessBoostState(
-                    displayID: id,
-                    eligible: boostService.isEligible(display),
-                    enabled: boostService.isEnabled(for: display)
-                )
-            },
-            presets: PresetService.shared.presets.map(Self.listed),
-            imageAdjustment: { id in
-                managedDisplays.first(where: { $0.displayID == id }).map { display in
-                    (GammaService.shared.loadSavedState(for: display) ?? GammaAdjustment())
-                        .controlValues(displayID: id, uuid: display.displayUUID, name: display.name)
+                managedDisplays.withID(id).map {
+                    CrispControlBrightnessBoostState(
+                        displayID: id, eligible: boostService.isEligible($0), enabled: boostService.isEnabled(for: $0))
                 }
             },
+            presets: PresetService.shared.presets.map(Self.listed),
+            imageAdjustment: { id in managedDisplays.withID(id).map { Self.listed(Self.savedImage(of: $0), of: $0) } },
             virtualDisplays: VirtualDisplayService.shared.configs.map(Self.listed),
             rotation: { id in
-                managedDisplays.first(where: { $0.displayID == id && ResolutionService.shared.canRotate($0) })
-                    .map { _ in DisplayRotation(degrees: CGDisplayRotation(id)).rawValue }
+                managedDisplays.withID(id).flatMap { ResolutionService.shared.canRotate($0) ? DisplayRotation.current(of: id).rawValue : nil }
             },
             modes: { id in
-                managedDisplays.first(where: { $0.displayID == id }).map { display in
-                    self.modeList(for: display).map { row in
+                managedDisplays.withID(id).map { display in
+                    self.modeList(of: display).map { row in
                         var listed = Self.listed(row.mode)
                         listed.isDefault = row.isDefault ? true : nil
                         return listed
@@ -189,81 +162,61 @@ final class CrispControlServer {
             }
         )
         if let change = result.brightnessChange {
-            guard let display = managedDisplays.first(where: { $0.displayID == change.displayID }) else {
-                return CrispControlModel.encode(.failure("display not found"))
-            }
-            if change.brightness > 100,
-               let maximum = displays.first(where: { $0.id == change.displayID })?.maxBrightness {
+            let display = try online(change.displayID)
+            if change.brightness > 100, let maximum = displays.first(where: { $0.id == change.displayID })?.maxBrightness {
                 boostService.settleMaximumBrightness(maximum, for: display)
             }
             await BrightnessService.shared.setBrightness(change.brightness, for: display)
         }
         if let change = result.brightnessBoostChange {
-            guard let display = managedDisplays.first(where: { $0.displayID == change.displayID }) else {
-                return CrispControlModel.encode(.failure("display not found"))
-            }
+            let display = try online(change.displayID)
             guard !change.enabled || boostService.isEligible(display) else {
-                return CrispControlModel.encode(.failure("extra brightness is not eligible for this display"))
+                throw Refusal("extra brightness is not eligible for this display")
             }
             let accepted = await boostService.setEnabled(change.enabled, for: display)
-            return CrispControlModel.encode(
-                CrispControlModel.brightnessBoostSetResponse(enabled: change.enabled, accepted: accepted)
-            )
+            return CrispControlModel.brightnessBoostSetResponse(enabled: change.enabled, accepted: accepted)
         }
-        if let change = result.hdrChange {
-            return await hdrResponse(for: change, using: boostService)
-        }
-        if let change = result.connectionChange, let error = await apply(change, among: managedDisplays) {
-            return CrispControlModel.encode(.failure(error))
-        }
-        if let id = result.presetToApply {
-            return await applyPreset(id: id)
-        }
+        if let change = result.hdrChange { return await setHDR(change) }
+        if let change = result.connectionChange { try await apply(change) }
+        if let id = result.presetToApply { return try await applyPreset(id: id) }
         if let change = result.imageChange {
-            guard let display = managedDisplays.first(where: { $0.displayID == change.displayID }) else {
-                return CrispControlModel.encode(.failure("display not found"))
-            }
+            let display = try online(change.displayID)
             // A set changes one value and keeps the rest, pause included; a reset is Reset All.
-            let saved = GammaService.shared.loadSavedState(for: display) ?? GammaAdjustment()
-            let adjustment = change.setting.map { saved.setting($0, to: change.value) } ?? GammaAdjustment()
+            let adjustment = change.setting.map { Self.savedImage(of: display).setting($0, to: change.value) } ?? GammaAdjustment()
             GammaService.shared.set(adjustment, for: display)
-            return CrispControlModel.encode(.success(image: adjustment.controlValues(
-                displayID: display.displayID, uuid: display.displayUUID, name: display.name
-            )))
+            return .init(image: Self.listed(adjustment, of: display))
         }
-        if let id = result.inputListDisplayID {
-            return await inputList(displayID: id, among: managedDisplays)
-        }
+        if let id = result.inputListDisplayID { return try await inputList(of: online(id)) }
         if let change = result.inputChange {
-            return await switchInput(change, among: managedDisplays, listed: displays)
+            return try await switchInput(of: online(change.displayID), to: change.input)
         }
-        return await rotationOrVirtualDisplayReply(to: result, among: managedDisplays)
+        return try await displaySettingReply(to: result)
     }
 
-    private func checkupReply(for id: UInt32, among displays: [DisplayInfo]) -> Data {
-        guard let display = DisplayCheckupService.displays(in: displays).first(where: { $0.displayID == id }) else {
-            return CrispControlModel.encode(.failure("a checkup is for external monitors"))
-        }
-        return CrispControlModel.encode(CrispControlResponse(ok: true, checkup: CheckupMonitor.shared.visible(
-            DisplayCheckupService.findings(for: display), on: display
-        ).map {
-            CrispControlFinding(topic: $0.topic.rawValue, level: $0.level.rawValue, title: $0.title,
-                                detail: $0.detail, technical: $0.technical, fixable: $0.fix != nil)
-        }))
-    }
-
-    private func rotationOrVirtualDisplayReply(to result: CrispControlResult, among displays: [DisplayInfo]) async -> Data {
-        if let id = result.checkupDisplayID { return checkupReply(for: id, among: displays) }
-        if let change = result.rotationChange { return await rotate(change, among: displays) }
-        if let change = result.modeChange { return await switchMode(change, among: displays) }
-        if let change = result.volumeChange, let display = displays.first(where: { $0.displayID == change.displayID }) {
+    private func displaySettingReply(to result: CrispControlResult) async throws(Refusal) -> CrispControlResponse {
+        if let id = result.checkupDisplayID { return try checkup(of: id) }
+        if let change = result.rotationChange { return try await rotate(change) }
+        if let change = result.modeChange { return try await switchMode(change) }
+        if let change = result.volumeChange, let display = displayManager.displays.withID(change.displayID) {
             if let percent = change.percent {
                 VolumeService.shared.setVolume(percent, for: display)
             } else {
                 VolumeService.shared.toggleMute(for: display)
             }
         }
-        return await virtualDisplayReply(to: result)
+        if let edit = result.virtualDisplayEdit { return try await editVirtualDisplay(edit) }
+        if let change = result.virtualDisplayChange { return try await switchVirtualDisplay(change) }
+        return result.response
+    }
+
+    private func checkup(of id: UInt32) throws(Refusal) -> CrispControlResponse {
+        guard let display = DisplayCheckupService.displays(in: displayManager.displays).withID(id) else {
+            throw Refusal("a checkup is for external monitors")
+        }
+        return .init(checkup: CheckupMonitor.shared.visible(DisplayCheckupService.findings(for: display), on: display).map {
+            CrispControlFinding(topic: $0.topic.rawValue, level: $0.level.rawValue, title: $0.title,
+                                detail: $0.detail, technical: $0.technical, fixable: $0.fix != nil)
+        })
     }
 
     private static func listed(_ display: DisplayInfo) -> CrispControlDisplay {
@@ -289,77 +242,76 @@ final class CrispControlServer {
         )
     }
 
+    private static func savedImage(of display: DisplayInfo) -> GammaAdjustment {
+        GammaService.shared.loadSavedState(for: display) ?? GammaAdjustment()
+    }
+
+    private static func listed(_ image: GammaAdjustment, of display: DisplayInfo) -> CrispControlImageAdjustment {
+        image.controlValues(displayID: display.displayID, uuid: display.displayUUID, name: display.name)
+    }
+
     /// The rows of the panel's Resolution list, each with its refresh rates.
-    private func modeList(for display: DisplayInfo) -> [(mode: DisplayMode, isDefault: Bool)] {
+    private func modeList(of display: DisplayInfo) -> [(mode: DisplayMode, isDefault: Bool)] {
         DisplayModeController(display: display, displayManager: displayManager).resolutionGroups
             .flatMap { group in group.modes.map { ($0, group.isDefault) } }
     }
 
     /// Through the panel's own switch, so a Smooth Scaling size is left first and two changes never overlap.
-    private func switchMode(_ change: CrispControlModeChange, among displays: [DisplayInfo]) async -> Data {
-        guard let display = displays.first(where: { $0.displayID == change.displayID }) else {
-            return CrispControlModel.encode(.failure("display not found"))
-        }
-        let modes = modeList(for: display)
-        guard modes.indices.contains(change.index) else {
-            return CrispControlModel.encode(.failure("the display's modes changed; list them again"))
-        }
+    private func switchMode(_ change: CrispControlModeChange) async throws(Refusal) -> CrispControlResponse {
+        let display = try online(change.displayID)
+        let modes = modeList(of: display)
+        guard modes.indices.contains(change.index) else { throw Refusal("the display's modes changed; list them again") }
         let mode = modes[change.index].mode
         let controller = DisplayModeController(display: display, displayManager: displayManager)
         await withCheckedContinuation { done in controller.switchTo(mode) { done.resume() } }
         // The switch moves the current mode only when it landed; one that was already running drops this one.
         guard display.currentDisplayMode?.id == mode.id else {
-            return CrispControlModel.encode(.failure("the display did not change mode; run 'crispctl display mode get' and try again"))
+            throw Refusal("the display did not change mode; run 'crispctl display mode get' and try again")
         }
-        return CrispControlModel.encode(.success(display: Self.listed(display)))
+        return .init(display: Self.listed(display))
     }
 
-    private func rotate(_ change: CrispControlRotationChange, among displays: [DisplayInfo]) async -> Data {
-        guard let display = displays.first(where: { $0.displayID == change.displayID }),
-              let rotation = DisplayRotation(rawValue: change.degrees) else {
-            return CrispControlModel.encode(.failure("display not found"))
-        }
+    private func rotate(_ change: CrispControlRotationChange) async throws(Refusal) -> CrispControlResponse {
+        let display = try online(change.displayID)
+        guard let rotation = DisplayRotation(rawValue: change.degrees) else { throw Refusal("display not found") }
         guard await displayManager.rotate(display, to: rotation) else {
-            return CrispControlModel.encode(.failure("the window server refused the rotation"))
+            throw Refusal("the window server refused the rotation")
         }
-        let degrees = DisplayRotation(degrees: CGDisplayRotation(change.displayID)).rawValue
-        return CrispControlModel.encode(.success(rotation: .init(displayID: change.displayID, degrees: degrees)))
+        return .init(rotation: .init(displayID: change.displayID, degrees: DisplayRotation.current(of: change.displayID).rawValue))
     }
 
-    /// A result without a virtual display change is answered as it stands.
-    private func virtualDisplayReply(to result: CrispControlResult) async -> Data {
-        if let edit = result.virtualDisplayEdit { return await virtualDisplayEditReply(edit) }
-        guard let change = result.virtualDisplayChange else { return CrispControlModel.encode(result.response) }
+    private func savedVirtualDisplay(_ id: String) throws(Refusal) -> VirtualDisplayService.VirtualDisplayConfig {
+        guard let config = VirtualDisplayService.shared.configs.first(where: { $0.id.uuidString == id }) else {
+            throw Refusal("virtual display not found")
+        }
+        return config
+    }
+
+    private func switchVirtualDisplay(
+        _ change: CrispControlVirtualDisplayChange
+    ) async throws(Refusal) -> CrispControlResponse {
         let service = VirtualDisplayService.shared
-        guard let config = service.configs.first(where: { $0.id.uuidString == change.id }) else {
-            return CrispControlModel.encode(.failure("virtual display not found"))
-        }
-        if change.enabled && !service.isActive(config.id) {
-            guard await service.create(config: config) else {
-                return CrispControlModel.encode(.failure("virtual display could not be turned on"))
-            }
-        } else if !change.enabled {
+        let config = try savedVirtualDisplay(change.id)
+        if !change.enabled {
             service.destroy(configID: config.id)
+        } else if !service.isActive(config.id), !(await service.create(config: config)) {
+            throw Refusal("virtual display could not be turned on")
         }
-        return CrispControlModel.encode(.success(virtualDisplay: Self.listed(config)))
+        return .init(virtualDisplay: Self.listed(config))
     }
 
     /// The editor's +, its changes and -, through the same service calls (#297).
-    private func virtualDisplayEditReply(_ edit: CrispControlVirtualDisplayEdit) async -> Data {
+    private func editVirtualDisplay(_ edit: CrispControlVirtualDisplayEdit) async throws(Refusal) -> CrispControlResponse {
         let service = VirtualDisplayService.shared
         var config: VirtualDisplayService.VirtualDisplayConfig
         switch edit.action {
         case .create:
-            config = .init(name: edit.name ?? String(localized: "Virtual Display"), width: edit.width, height: edit.height)
-        case .reconfigure(let id), .remove(let id):
-            guard let saved = service.configs.first(where: { $0.id.uuidString == id }) else {
-                return CrispControlModel.encode(.failure("virtual display not found"))
-            }
-            config = saved
-        }
-        if case .remove = edit.action {
-            service.removeConfig(id: config.id)
-            return CrispControlModel.encode(.success())
+            config = .init(name: String(localized: "Virtual Display"), width: edit.width, height: edit.height)
+        case .reconfigure(let id):
+            config = try savedVirtualDisplay(id)
+        case .remove(let id):
+            service.removeConfig(id: try savedVirtualDisplay(id).id)
+            return .success
         }
         config.name = edit.name ?? config.name
         config.width = edit.width
@@ -367,13 +319,11 @@ final class CrispControlServer {
         config.refreshRate = edit.refreshRate
         config.startsHiDPI = edit.hiDPI
         if case .create = edit.action {
-            guard await service.addAndCreate(config) else {
-                return CrispControlModel.encode(.failure("virtual display could not be created"))
-            }
-        } else if !(await service.updateConfig(config)) {
-            return CrispControlModel.encode(.failure("virtual display could not be changed"))
+            guard await service.addAndCreate(config) else { throw Refusal("virtual display could not be created") }
+        } else {
+            guard await service.updateConfig(config) else { throw Refusal("virtual display could not be changed") }
         }
-        return CrispControlModel.encode(.success(virtualDisplay: Self.listed(config)))
+        return .init(virtualDisplay: Self.listed(config))
     }
 
     private static func listed(_ config: VirtualDisplayService.VirtualDisplayConfig) -> CrispControlVirtualDisplay {
@@ -385,51 +335,38 @@ final class CrispControlServer {
         )
     }
 
-    private func inputList(displayID: UInt32, among managedDisplays: [DisplayInfo]) async -> Data {
-        let service = InputSwitchService.shared
-        guard let display = managedDisplays.first(where: { $0.displayID == displayID }) else {
-            return CrispControlModel.encode(.failure("display not found"))
+    private func checkInputs(of display: DisplayInfo) throws(Refusal) {
+        guard InputSwitchService.shared.isAvailable(for: display) else {
+            throw Refusal("this display does not answer DDC, so Crisp cannot read or switch its input")
         }
-        guard service.isAvailable(for: display) else { return CrispControlModel.encode(.failure(Self.noDDC)) }
+    }
+
+    private func inputList(of display: DisplayInfo) async throws(Refusal) -> CrispControlResponse {
+        let service = InputSwitchService.shared
+        try checkInputs(of: display)
         await service.settle(display)
         let inputs = service.options(for: display).map { value in
             CrispControlInput(value: Int(value), name: DDCInputSource.name(for: value) ?? String(format: "Input 0x%02X", value))
         }
-        return CrispControlModel.encode(.success(inputs: CrispControlInputs(
-            displayID: displayID, uuid: display.displayUUID,
+        return .init(inputs: CrispControlInputs(
+            displayID: display.displayID, uuid: display.displayUUID,
             current: service.macInput[display.displayUUID].map(Int.init), inputs: inputs
-        )))
+        ))
     }
 
-    private func switchInput(
-        _ change: CrispControlInputChange, among managedDisplays: [DisplayInfo], listed: [CrispControlDisplay]
-    ) async -> Data {
-        let service = InputSwitchService.shared
-        guard let display = managedDisplays.first(where: { $0.displayID == change.displayID }),
-              let entry = listed.first(where: { $0.id == change.displayID }) else {
-            return CrispControlModel.encode(.failure("display not found"))
+    private func switchInput(of display: DisplayInfo, to input: String) async throws(Refusal) -> CrispControlResponse {
+        try checkInputs(of: display)
+        guard let value = DDCInputSource.value(from: input) else {
+            throw Refusal("unknown input '\(input)'; use a name such as hdmi1 or a number such as 17 or 0x11")
         }
-        guard service.isAvailable(for: display) else { return CrispControlModel.encode(.failure(Self.noDDC)) }
-        guard let value = DDCInputSource.value(from: change.input) else {
-            return CrispControlModel.encode(.failure(
-                "unknown input '\(change.input)'; use a name such as hdmi1 or a number such as 17 or 0x11"
-            ))
-        }
-        let result = await service.switchInput(display, to: value)
+        let before = Self.listed(display)
+        let result = await InputSwitchService.shared.switchInput(display, to: value)
         displayManager.refreshDisplays()
         switch result {
-        case .failure(let error):
-            return CrispControlModel.encode(.failure(error.description))
-        case .success(let disconnected):
-            return CrispControlModel.encode(.success(display: CrispControlDisplay(
-                id: entry.id, name: entry.name, brightness: entry.brightness, maxBrightness: entry.maxBrightness,
-                isBuiltin: entry.isBuiltin, uuid: entry.uuid, resolution: entry.resolution,
-                brightnessBackend: entry.brightnessBackend, connected: !disconnected
-            )))
+        case .failure(let error): throw Refusal(error.description)
+        case .success(let disconnected): return .init(display: before.settled(connected: !disconnected))
         }
     }
-
-    private static let noDDC = "this display does not answer DDC, so Crisp cannot read or switch its input"
 
     private static func listed(_ preset: DisplayPreset) -> CrispControlPreset {
         CrispControlPreset(
@@ -441,99 +378,64 @@ final class CrispControlServer {
         )
     }
 
-    private func applyPreset(id: String) async -> Data {
+    private func applyPreset(id: String) async throws(Refusal) -> CrispControlResponse {
         let service = PresetService.shared
-        guard let preset = service.presets.first(where: { $0.id.uuidString == id }) else {
-            return CrispControlModel.encode(.failure("preset not found"))
-        }
+        guard let preset = service.presets.first(where: { $0.id.uuidString == id }) else { throw Refusal("preset not found") }
         // applyPreset returns at once, having done nothing, while another apply runs.
-        guard !service.isApplying else {
-            return CrispControlModel.encode(.failure("another preset is being applied; try again"))
-        }
+        guard !service.isApplying else { throw Refusal("another preset is being applied; try again") }
         await service.applyPreset(preset)
-        if let failure = service.applyFailure, failure.presetID == preset.id {
-            return CrispControlModel.encode(.failure(failure.controlText))
-        }
+        if let failure = service.applyFailure, failure.presetID == preset.id { throw Refusal(failure.controlText) }
         // applyPreset skips an offline display silently; say which. Read after the apply, which can turn
         // displays on and off (#211).
         let online = displayManager.displays.filter(\.isOnline).map(\.presetUUID)
         let skipped = preset.displays
             .filter { entry in entry.connected != false && !online.contains(where: { entry.matchesDisplay(uuid: $0) }) }
             .map(\.displayUUID)
-        return CrispControlModel.encode(.success(preset: Self.listed(preset), skippedDisplays: skipped))
+        return .init(preset: Self.listed(preset), skippedDisplays: skipped)
     }
 
-    private func hdrResponse(
-        for change: CrispControlHDRChange, using boostService: BrightnessBoostService
-    ) async -> Data {
-        guard let display = currentHDRTarget(for: change, using: boostService) else {
-            return CrispControlModel.encode(
-                CrispControlModel.hdrSetResponse(
-                    displayID: change.displayID,
-                    enabled: change.enabled,
-                    accepted: false,
-                    liveEnabled: nil
-                )
-            )
+    private func setHDR(_ change: CrispControlHDRChange) async -> CrispControlResponse {
+        let service = BrightnessBoostService.shared
+        /// The display while it is still the one that was asked for: an id can go to another one.
+        func target() -> DisplayInfo? {
+            displayManager.displays.withID(change.displayID).flatMap { display in
+                service.uniqueDisplayUUID(for: display)?.caseInsensitiveCompare(change.displayUUID) == .orderedSame ? display : nil
+            }
         }
-        let accepted = await boostService.setHDRPreference(
-            change.enabled, for: display, expectedUUID: change.displayUUID
-        )
-        var liveEnabled = currentHDRTarget(for: change, using: boostService).flatMap {
-            boostService.hdrState(for: $0, expectedUUID: change.displayUUID)
+        func isOn(_ display: DisplayInfo?) -> Bool? {
+            display.flatMap { service.hdrState(for: $0, expectedUUID: change.displayUUID) }
         }
-        if accepted {
-            for _ in 0..<20 {
-                guard liveEnabled != change.enabled else { break }
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                guard let current = currentHDRTarget(for: change, using: boostService) else {
-                    liveEnabled = nil
-                    break
+        var accepted = false
+        var liveEnabled: Bool?
+        if let display = target() {
+            accepted = await service.setHDRPreference(change.enabled, for: display, expectedUUID: change.displayUUID)
+            liveEnabled = isOn(target())
+            if accepted {
+                for _ in 0..<20 where liveEnabled != change.enabled {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    // Gone means the outcome stays unknown; one that only doesn't say yet is asked again.
+                    guard let current = target() else { liveEnabled = nil; break }
+                    liveEnabled = isOn(current)
                 }
-                liveEnabled = boostService.hdrState(
-                    for: current, expectedUUID: change.displayUUID
-                )
             }
+            if liveEnabled == change.enabled { liveEnabled = isOn(target()) }
         }
-        if liveEnabled == change.enabled {
-            liveEnabled = currentHDRTarget(for: change, using: boostService).flatMap {
-                boostService.hdrState(for: $0, expectedUUID: change.displayUUID)
-            }
-        }
-        return CrispControlModel.encode(
-            CrispControlModel.hdrSetResponse(
-                displayID: change.displayID,
-                enabled: change.enabled,
-                accepted: accepted,
-                liveEnabled: liveEnabled
-            )
-        )
+        return CrispControlModel.hdrSetResponse(
+            displayID: change.displayID, enabled: change.enabled, accepted: accepted, liveEnabled: liveEnabled)
     }
 
-    /// Returns nil or the refusal reason: a disconnect can be refused (last active display) and the caller
-    /// needs to hear why.
-    private func apply(_ change: CrispControlConnectionChange, among managedDisplays: [DisplayInfo]) async -> String? {
-        let service = PhysicalDisplayToggleService.shared
+    /// Refused for the last active display, for one, and the caller needs to hear why.
+    private func apply(_ change: CrispControlConnectionChange) async throws(Refusal) {
         let outcome: Result<Void, PhysicalDisplayToggleService.ToggleError>
         if change.connect {
             outcome = await InputSwitchService.shared.reconnect(uuid: change.uuid)
-        } else if let display = managedDisplays.first(where: { $0.displayUUID == change.uuid }) {
-            outcome = await service.disconnect(display)
+        } else if let display = displayManager.displays.withUUID(change.uuid) {
+            outcome = await PhysicalDisplayToggleService.shared.disconnect(display)
         } else {
-            return "display not found"
+            throw Refusal("display not found")
         }
         displayManager.refreshDisplays()
-        if case let .failure(error) = outcome { return error.description }
-        return nil
-    }
-
-    private func currentHDRTarget(
-        for change: CrispControlHDRChange, using service: BrightnessBoostService
-    ) -> DisplayInfo? {
-        guard let display = displayManager.displays.first(where: { $0.displayID == change.displayID }),
-              service.uniqueDisplayUUID(for: display)?.caseInsensitiveCompare(change.displayUUID)
-                == .orderedSame else { return nil }
-        return display
+        if case let .failure(error) = outcome { throw Refusal(error.description) }
     }
 
     private nonisolated static func admit() -> Bool {
@@ -544,67 +446,15 @@ final class CrispControlServer {
         }
     }
 
-    private nonisolated static func read(_ client: Int32) -> CrispControlFrame.Result {
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1_024)
-        let deadline = DispatchTime.now() + readDeadline
-        while true {
-            let count = Darwin.recv(client, &buffer, buffer.count, 0)
-            if count > 0 { data.append(contentsOf: buffer.prefix(Int(count))) }
-            let result = CrispControlFrame.parse(data, maximumBytes: requestLimit, endOfStream: count == 0)
-            if result != .incomplete { return result }
-            if count < 0, errno != EINTR { return .failure("request read failed") }
-            if DispatchTime.now() >= deadline { return .failure("request read timed out") }
-        }
-    }
-
-    private nonisolated static func write(_ data: Data, to client: Int32) {
-        data.withUnsafeBytes { bytes in
-            guard var pointer = bytes.baseAddress else { return }
-            var remaining = bytes.count
-            while remaining > 0 {
-                let count = Darwin.send(client, pointer, remaining, 0)
-                if count > 0 {
-                    pointer = pointer.advanced(by: count)
-                    remaining -= count
-                } else if count < 0, errno == EINTR { continue } else { return }
-            }
-        }
-    }
-
-    private nonisolated static func configure(_ client: Int32) -> Bool {
-        var timeout = timeval(tv_sec: 2, tv_usec: 0)
-        let size = socklen_t(MemoryLayout<timeval>.size)
-        var enabled: Int32 = 1
-        return setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, size) == 0
-            && setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, size) == 0
-            && setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0
-    }
-
-    private nonisolated static func isCurrentUser(_ client: Int32) -> Bool {
-        var user: uid_t = 0
-        var group: gid_t = 0
-        return getpeereid(client, &user, &group) == 0 && user == geteuid()
-    }
-
-    private nonisolated static func removeOwnedSocket(_ path: String) throws {
+    private nonisolated static func removeOwnedSocket() throws(CrispControlSocket.Failure) {
         var info = stat()
-        guard lstat(path, &info) == 0 else {
+        guard lstat(CrispControlSocket.path, &info) == 0 else {
             if errno == ENOENT { return }
-            throw failure("lstat")
+            throw CrispControlSocket.failed("lstat")
         }
-        guard info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFSOCK else {
-            throw ServerError("control socket path is occupied by another file")
+        guard CrispControlSocket.isOurs(info) else {
+            throw CrispControlSocket.Failure("control socket path is occupied by another file")
         }
-        guard Darwin.unlink(path) == 0 else { throw failure("unlink") }
-    }
-
-    private nonisolated static func failure(_ name: String) -> ServerError {
-        ServerError("control socket \(name) failed: \(String(cString: strerror(errno)))")
-    }
-
-    private struct ServerError: LocalizedError {
-        let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
+        guard Darwin.unlink(CrispControlSocket.path) == 0 else { throw CrispControlSocket.failed("unlink") }
     }
 }

@@ -39,75 +39,60 @@ extension CrispControlResolution {
     }
 }
 extension CrispControlModel {
-    private static func refused(_ error: String) -> CrispControlResult { .init(.failure(error), nil, nil, nil) }
-
-    private static func connectedTarget(
-        of request: CrispControlRequest, in displays: [CrispControlDisplay]
-    ) -> (display: CrispControlDisplay?, refusal: CrispControlResult?) {
-        guard hasDisplaySelector(request) else { return (nil, refused("display is required")) }
-        guard let display = target(of: request, in: displays) else { return (nil, refused("display not found")) }
-        guard display.connected ?? true else { return (nil, refused("display is not connected")) }
-        return (display, nil)
-    }
-
     /// One case in `handle`, which is at the lint complexity limit.
     static func handleDisplaySetting(
         _ request: CrispControlRequest, displays: [CrispControlDisplay],
         rotation: (UInt32) -> Int?, modes: (UInt32) -> [CrispControlResolution]?
-    ) -> CrispControlResult {
+    ) throws(Refusal) -> CrispControlResult {
         switch request.command {
-        case .getRotation, .setRotation: return handleRotation(request, displays: displays, rotation: rotation)
-        case .getVolume, .setVolume, .setMute: return handleVolume(request, displays: displays)
+        case .getRotation, .setRotation: return try handleRotation(request, displays: displays, rotation: rotation)
+        case .getVolume, .setVolume, .setMute: return try handleVolume(request, displays: displays)
         case .checkup:
-            let (found, refusal) = connectedTarget(of: request, in: displays)
-            guard let display = found else { return refusal ?? refused("display not found") }
-            return .init(.success(display: display), nil, nil, nil, checkupDisplayID: display.id)
-        default: return handleMode(request, displays: displays, modes: modes)
+            let display = try display(of: request, in: displays, connected: true)
+            return .init(response: .init(display: display), checkupDisplayID: display.id)
+        default: return try handleMode(request, displays: displays, modes: modes)
         }
     }
 
-    private static func handleVolume(_ request: CrispControlRequest, displays: [CrispControlDisplay]) -> CrispControlResult {
-        let (found, refusal) = connectedTarget(of: request, in: displays)
-        guard let display = found else { return refusal ?? refused("display not found") }
-        guard let volume = display.volume else { return refused("volume control is not available for this display") }
+    private static func handleVolume(
+        _ request: CrispControlRequest, displays: [CrispControlDisplay]
+    ) throws(Refusal) -> CrispControlResult {
+        let display = try display(of: request, in: displays, connected: true)
+        guard let volume = display.volume else { throw Refusal("volume control is not available for this display") }
         switch request.command {
         case .setVolume:
             guard let percent = request.value, (0...100).contains(percent) else {
-                return refused("volume must be between 0 and 100")
+                throw Refusal("volume must be between 0 and 100")
             }
-            return .init(.success(), nil, nil, nil, volumeChange: .init(displayID: display.id, percent: percent))
+            return .init(volumeChange: .init(displayID: display.id, percent: percent))
         case .setMute:
-            guard let mute = request.enabled else { return refused("mute must be on or off") }
-            let change = mute == (volume <= 0) ? nil : CrispControlVolumeChange(displayID: display.id, percent: nil)
-            return .init(.success(), nil, nil, nil, volumeChange: change)
+            guard let mute = request.enabled else { throw Refusal("mute must be on or off") }
+            return .init(volumeChange: mute == (volume <= 0) ? nil : .init(displayID: display.id, percent: nil))
         default:
-            return .init(.success(display: display), nil, nil, nil)
+            return .init(response: .init(display: display))
         }
     }
 
     private static func handleMode(
         _ request: CrispControlRequest, displays: [CrispControlDisplay], modes: (UInt32) -> [CrispControlResolution]?
-    ) -> CrispControlResult {
-        let (found, refusal) = connectedTarget(of: request, in: displays)
-        guard let display = found else { return refusal ?? refused("display not found") }
-        guard let list = modes(display.id), !list.isEmpty else { return refused("this display lists no modes") }
+    ) throws(Refusal) -> CrispControlResult {
+        let display = try display(of: request, in: displays, connected: true)
+        guard let list = modes(display.id), !list.isEmpty else { throw Refusal("this display lists no modes") }
         switch request.command {
-        case .listModes: return .init(.success(modes: list, of: display), nil, nil, nil)
-        case .getMode: return .init(.success(display: display), nil, nil, nil)
+        case .listModes: return .init(response: .init(display: display, modes: list))
+        case .getMode: return .init(response: .init(display: display))
         default:
             guard let width = request.width, let height = request.height else {
-                return refused("a size such as 1920x1080 is required")
+                throw Refusal("a size such as 1920x1080 is required")
             }
             let picked = modeIndex(
                 width: width, height: height, refreshRate: request.refreshRate, hiDPI: request.hiDPI,
                 variable: request.variableRefresh == true, current: display.resolution, in: list)
             guard let index = picked else {
-                return refused("the display has no such mode; 'crispctl display mode list \(display.id)' lists them")
+                throw Refusal("the display has no such mode; 'crispctl display mode list \(display.id)' lists them")
             }
             let same = display.resolution.map(list[index].isSameMode) == true
-            return .init(
-                .success(display: display), nil, nil, nil,
-                modeChange: same ? nil : .init(displayID: display.id, index: index))
+            return .init(response: .init(display: display), modeChange: same ? nil : .init(displayID: display.id, index: index))
         }
     }
 
@@ -133,71 +118,44 @@ extension CrispControlModel {
     }
 }
 extension CrispControlCLIModel {
-    private static let onOff = ["on": true, "off": false]
-
-    static func volumeOrModeRequest(_ arguments: [String]) -> CrispControlRequest? {
-        guard arguments.count >= 3, arguments[0] == "volume", !arguments[2].isEmpty else { return modeRequest(arguments) }
-        switch (arguments[1], arguments.count) {
-        case ("get", 3): return .init(command: .getVolume, selector: arguments[2])
-        case ("set", 4):
-            guard let percent = Double(arguments[3]), (0...100).contains(percent) else { return nil }
-            return .init(command: .setVolume, selector: arguments[2], value: percent)
-        case ("mute", 4):
-            return onOff[arguments[3]].map { .init(command: .setMute, selector: arguments[2], enabled: $0) }
-        default: return nil
-        }
-    }
-
-    private static func modeRequest(_ arguments: [String]) -> CrispControlRequest? {
-        if arguments.count == 3, arguments[0...1] == ["display", "checkup"], !arguments[2].isEmpty {
-            return .init(command: .checkup, selector: arguments[2])
-        }
-        guard arguments.count >= 4, arguments[0...1] == ["display", "mode"], !arguments[3].isEmpty else { return nil }
-        switch (arguments[2], arguments.count) {
-        case ("list", 4): return .init(command: .listModes, selector: arguments[3])
-        case ("get", 4): return .init(command: .getMode, selector: arguments[3])
-        case ("set", 5), ("set", 7), ("set", 9):
-            let size = arguments[4].lowercased().split(separator: "x", omittingEmptySubsequences: false).map { Int($0) }
-            guard size.count == 2, let width = size[0], let height = size[1], width > 0, height > 0 else { return nil }
-            var refreshRate: Double?
-            var hiDPI: Bool?
-            var variable: Bool?
-            for option in stride(from: 5, to: arguments.count, by: 2) {
-                switch arguments[option] {
-                case "--refresh" where refreshRate == nil && variable == nil:
-                    if arguments[option + 1] == "variable" { variable = true; continue }
-                    guard let rate = Double(arguments[option + 1]), rate > 0 else { return nil }
-                    refreshRate = rate
-                case "--hidpi" where hiDPI == nil:
-                    guard let on = onOff[arguments[option + 1]] else { return nil }
-                    hiDPI = on
-                default: return nil
-                }
+    private static func modeWords(_ request: inout CrispControlRequest, _ words: [String]) -> Bool {
+        guard [1, 3, 5].contains(words.count) else { return false }
+        let size = words[0].lowercased().split(separator: "x", omittingEmptySubsequences: false).map { Int($0) }
+        guard size.count == 2, let width = size[0], let height = size[1], width > 0, height > 0 else { return false }
+        request.width = width
+        request.height = height
+        for option in stride(from: 1, to: words.count, by: 2) {
+            let value = words[option + 1]
+            switch words[option] {
+            case "--refresh" where request.refreshRate == nil && request.variableRefresh == nil:
+                if value == "variable" { request.variableRefresh = true; continue }
+                guard let rate = Double(value), rate > 0 else { return false }
+                request.refreshRate = rate
+            case "--hidpi" where request.hiDPI == nil:
+                guard let on = onOff[value] else { return false }
+                request.hiDPI = on
+            default: return false
             }
-            return .init(
-                command: .setMode, selector: arguments[3], width: width, height: height,
-                refreshRate: refreshRate, hiDPI: hiDPI, variableRefresh: variable)
-        default: return nil
         }
+        return true
     }
 
     static let volumeAndModeEntries: [Entry] = [
-        Entry(group: .display, usage: "display checkup <display>", summary: "Say what could look better, and what is fine", detail: """
+        Entry("display checkup <display>", .checkup, "Say what could look better, and what is fine", """
             The Checkup tab in Advanced Settings, as text. Each finding carries topic
             (color, sharpness, size, motion or brightness), level (problem, idea or
             good), title, detail, technical, and fixable, which is true when the tab
             has a button for it. It only reads: fixes are tried from the app, where
             they undo themselves unless they are kept. External displays only.
             """),
-        Entry(group: .display, usage: "display mode list <display>", summary: "List a display's modes", detail: """
+        Entry("display mode list <display>", .listModes, "List a display's modes", """
             The sizes and refresh rates of the Resolution list in the menu, one per line,
             with * at the current one. The sizes of the Smooth Scaling slider that need
             a mirror are not in the list.
             """),
-        Entry(group: .display, usage: "display mode get <display>", summary: "Read a display's mode",
-              detail: "The current size, refresh rate and whether it is HiDPI."),
-        Entry(group: .display, usage: "display mode set <display> <width>x<height> [--refresh <hz>|variable] [--hidpi on|off]",
-              summary: "Set a display's resolution and refresh rate", detail: """
+        Entry("display mode get <display>", .getMode, "Read a display's mode",
+              "The current size, refresh rate and whether it is HiDPI."),
+        Entry("display mode set <display> <width>x<height> [--refresh <hz>|variable] [--hidpi on|off]", .setMode, "Set a display's resolution and refresh rate", """
             The same as choosing a row in the Resolution list. Without --hidpi the
             display's default mode is used at its own size, and at another size the
             HiDPI mode when there is one. Without --refresh the current rate stays when
@@ -205,14 +163,14 @@ extension CrispControlCLIModel {
             mode; '--refresh variable' picks the row the list marks variable. A mode
             that is not in 'display mode list' is refused. Asking for the mode it is already in succeeds and changes nothing.
             The reply comes after the display has changed.
-            """),
-        Entry(group: .volume, usage: "volume get <display>", summary: "Read a monitor's volume",
-              detail: "The volume in percent, for a monitor that shows the Volume slider in the menu."),
-        Entry(group: .volume, usage: "volume set <display> <percent>", summary: "Set a monitor's volume",
-              detail: "0 to 100, the same as the Volume slider in the menu. It goes to the monitor's own speakers over DDC."),
-        Entry(group: .volume, usage: "volume mute <display> on|off", summary: "Mute or unmute a monitor", detail: """
+            """, read: modeWords),
+        Entry("volume get <display>", .getVolume, "Read a monitor's volume",
+              "The volume in percent, for a monitor that shows the Volume slider in the menu."),
+        Entry("volume set <display> <percent>", .setVolume, "Set a monitor's volume",
+              "0 to 100, the same as the Volume slider in the menu. It goes to the monitor's own speakers over DDC.", read: word { $0.value = Double($1); return $0.value.map((0...100).contains) == true }),
+        Entry("volume mute <display> on|off", .setMute, "Mute or unmute a monitor", """
             Mute sets the volume to 0 and remembers the level; off puts that level back.
             Asking for the state it is already in succeeds and changes nothing.
-            """)
+            """, read: enabledWord)
     ]
 }

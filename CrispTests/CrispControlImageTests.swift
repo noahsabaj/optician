@@ -33,20 +33,20 @@ final class CrispControlImageTests: XCTestCase {
         }
     }
 
-    func testSetIsRefusedOutOfRangeAndOnADisconnectedDisplay() throws {
-        func set(_ selector: String, _ setting: CrispControlImageSetting, _ value: Double) throws -> CrispControlResult {
+    func testSetIsRefusedOutOfRangeAndOnADisconnectedDisplay() {
+        func set(_ selector: String, _ setting: CrispControlImageSetting, _ value: Double) -> CrispControlResult {
             let request = CrispControlRequest(command: .setImage, selector: selector, setting: setting, value: value)
             return CrispControlModel.handle(
-                try JSONEncoder().encode(request), displays: [online, held],
+                request, displays: [online, held],
                 imageAdjustment: { id in id == 7 ? GammaAdjustment().controlValues(displayID: id, uuid: "AAA", name: "Display") : nil }
             )
         }
-        XCTAssertEqual(try set("7", .contrast, 55).imageChange, .init(displayID: 7, setting: .contrast, value: 55))
-        XCTAssertEqual(try set("7", .contrast, 101).response, .failure("contrast must be -100 to 100"))
-        XCTAssertEqual(try set("7", .quantization, 1).response, .failure("quantization must be 2 to 256"))
-        XCTAssertEqual(try set("7", .quantization, 16.5).response, .failure("quantization must be 2 to 256"))
-        XCTAssertNil(try set("7", .contrast, 101).imageChange)
-        XCTAssertEqual(try set("BBB", .contrast, 10).response, .failure("display is not connected"))
+        XCTAssertEqual(set("7", .contrast, 55).imageChange, .init(displayID: 7, setting: .contrast, value: 55))
+        XCTAssertEqual(set("7", .contrast, 101).response, .failure("contrast must be -100 to 100"))
+        XCTAssertEqual(set("7", .quantization, 1).response, .failure("quantization must be 2 to 256"))
+        XCTAssertEqual(set("7", .quantization, 16.5).response, .failure("quantization must be 2 to 256"))
+        XCTAssertNil(set("7", .contrast, 101).imageChange)
+        XCTAssertEqual(set("BBB", .contrast, 10).response, .failure("display is not connected"))
     }
 
     /// Each crispctl name must reach its own field, and read back under the same name.

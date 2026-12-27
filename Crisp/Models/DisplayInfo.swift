@@ -146,3 +146,8 @@ class DisplayInfo: ObservableObject, Identifiable {
         }.value
     }
 }
+
+extension Sequence<DisplayInfo> {
+    func withID(_ id: CGDirectDisplayID) -> DisplayInfo? { first { $0.displayID == id } }
+    @MainActor func withUUID(_ uuid: String) -> DisplayInfo? { first { $0.displayUUID == uuid } }
+}

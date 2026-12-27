@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The four rotations System Settings offers, for the Rotation row (#258).
@@ -15,6 +16,8 @@ enum DisplayRotation: Int, CaseIterable, Identifiable {
         let quarters = Int((degrees / 90).rounded())
         self = Self(rawValue: ((quarters % 4 + 4) % 4) * 90) ?? .standard
     }
+
+    static func current(of displayID: CGDirectDisplayID) -> Self { Self(degrees: CGDisplayRotation(displayID)) }
 
     /// System Settings' names: "Standard" for 0, the degrees for the rest.
     var label: String {

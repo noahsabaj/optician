@@ -25,6 +25,18 @@ enum ShortcutsActionError: Error, CustomLocalizedStringResourceConvertible {
     }
 }
 
+/// An action that is one crispctl request and returns nothing.
+protocol ControlIntent: AppIntent {
+    @MainActor var request: CrispControlRequest { get }
+}
+extension ControlIntent {
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        _ = try await send(request)
+        return .result()
+    }
+}
+
 // MARK: - Entities
 
 /// A saved preset as Shortcuts lists it.
@@ -105,7 +117,7 @@ enum ImageSettingEntity: String, AppEnum {
 // MARK: - Actions
 
 /// The action behind scheduled presets: a Time of Day automation runs it.
-struct ApplyPresetIntent: AppIntent {
+struct ApplyPresetIntent: ControlIntent {
     static let title: LocalizedStringResource = "Apply Crisp Preset"
     static let description = IntentDescription("Applies a preset saved in Crisp, the same as clicking it in the menu.")
 
@@ -116,14 +128,10 @@ struct ApplyPresetIntent: AppIntent {
         Summary("Apply \(\.$preset)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .applyPreset, selector: preset.id.uuidString))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .applyPreset, selector: preset.id.uuidString) }
 }
 
-struct SetBrightnessIntent: AppIntent {
+struct SetBrightnessIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Display Brightness"
     static let description = IntentDescription("Sets a display's brightness in percent. Above 100 needs Extra Brightness on.")
 
@@ -137,11 +145,7 @@ struct SetBrightnessIntent: AppIntent {
         Summary("Set \(\.$display) to \(\.$brightness) %")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .setBrightness, brightness: brightness, selector: display.id))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .setBrightness, brightness: brightness, selector: display.id) }
 }
 
 struct GetBrightnessIntent: AppIntent {
@@ -162,7 +166,7 @@ struct GetBrightnessIntent: AppIntent {
     }
 }
 
-struct SetExtraBrightnessIntent: AppIntent {
+struct SetExtraBrightnessIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Extra Brightness"
     static let description = IntentDescription("Turns Extra Brightness on or off for a display that supports it.")
 
@@ -176,14 +180,10 @@ struct SetExtraBrightnessIntent: AppIntent {
         Summary("Set Extra Brightness of \(\.$display) to \(\.$enabled)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .setBrightnessBoost, selector: display.id, enabled: enabled))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .setBrightnessBoost, selector: display.id, enabled: enabled) }
 }
 
-struct SetHDRIntent: AppIntent {
+struct SetHDRIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Display HDR"
     static let description = IntentDescription("Turns HDR on or off for an external display that supports it.")
 
@@ -197,14 +197,10 @@ struct SetHDRIntent: AppIntent {
         Summary("Set HDR of \(\.$display) to \(\.$enabled)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .setHDR, selector: display.id, enabled: enabled))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .setHDR, selector: display.id, enabled: enabled) }
 }
 
-struct SetVolumeIntent: AppIntent {
+struct SetVolumeIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Display Volume"
     // swiftlint:disable:next line_length
     static let description = IntentDescription("Sets the volume of a monitor's speakers in percent, the same as the Volume slider in the menu.")
@@ -219,14 +215,10 @@ struct SetVolumeIntent: AppIntent {
         Summary("Set the volume of \(\.$display) to \(\.$volume) %")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .setVolume, selector: display.id, value: volume))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .setVolume, selector: display.id, value: volume) }
 }
 
-struct SetResolutionIntent: AppIntent {
+struct SetResolutionIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Display Resolution"
     // swiftlint:disable:next line_length
     static let description = IntentDescription("Sets a display's resolution, the same as choosing it in the Resolution list in the menu. The refresh rate stays when the size has it, and HiDPI is used when the size has it.")
@@ -244,14 +236,10 @@ struct SetResolutionIntent: AppIntent {
         Summary("Set \(\.$display) to \(\.$width) × \(\.$height)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .setMode, selector: display.id, width: width, height: height))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .setMode, selector: display.id, width: width, height: height) }
 }
 
-struct DisconnectDisplayIntent: AppIntent {
+struct DisconnectDisplayIntent: ControlIntent {
     static let title: LocalizedStringResource = "Disconnect Display"
     static let description = IntentDescription("Takes a display out of the layout, the same as Disconnect Display in the menu.")
 
@@ -262,14 +250,10 @@ struct DisconnectDisplayIntent: AppIntent {
         Summary("Disconnect \(\.$display)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .disconnectDisplay, selector: display.id))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .disconnectDisplay, selector: display.id) }
 }
 
-struct ReconnectDisplayIntent: AppIntent {
+struct ReconnectDisplayIntent: ControlIntent {
     static let title: LocalizedStringResource = "Reconnect Display"
     static let description = IntentDescription("Puts a display that Crisp disconnected back in the layout.")
 
@@ -280,14 +264,10 @@ struct ReconnectDisplayIntent: AppIntent {
         Summary("Reconnect \(\.$display)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .connectDisplay, selector: display.id))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .connectDisplay, selector: display.id) }
 }
 
-struct SetDisplayInputIntent: AppIntent {
+struct SetDisplayInputIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Display Input"
     // swiftlint:disable:next line_length
     static let description = IntentDescription("Switches a monitor to another input, such as HDMI 1 or 0x11, the same as choosing it in the menu. Reconnect Display switches it back to this Mac.")
@@ -302,14 +282,10 @@ struct SetDisplayInputIntent: AppIntent {
         Summary("Switch \(\.$display) to \(\.$input)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .setInput, selector: display.id, input: input))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .setInput, selector: display.id, input: input) }
 }
 
-struct SetImageAdjustmentIntent: AppIntent {
+struct SetImageAdjustmentIntent: ControlIntent {
     static let title: LocalizedStringResource = "Set Image Adjustment"
     // swiftlint:disable:next line_length
     static let description = IntentDescription("Sets one Image Adjustment slider, the same as moving it in the menu. Most run from -100 to 100 with 0 as neutral; Quantization runs from 2 to 256.")
@@ -327,17 +303,13 @@ struct SetImageAdjustmentIntent: AppIntent {
         Summary("Set \(\.$setting) of \(\.$display) to \(\.$value)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(
-            command: .setImage, selector: display.id,
-            setting: CrispControlImageSetting(rawValue: setting.rawValue), value: value
-        ))
-        return .result()
+    var request: CrispControlRequest {
+        .init(command: .setImage, selector: display.id,
+              setting: CrispControlImageSetting(rawValue: setting.rawValue), value: value)
     }
 }
 
-struct ResetImageAdjustmentIntent: AppIntent {
+struct ResetImageAdjustmentIntent: ControlIntent {
     static let title: LocalizedStringResource = "Reset Image Adjustment"
     static let description = IntentDescription("Sets every Image Adjustment slider back to neutral, the same as Reset All in the menu.")
 
@@ -348,9 +320,5 @@ struct ResetImageAdjustmentIntent: AppIntent {
         Summary("Reset Image Adjustment of \(\.$display)")
     }
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = try await send(.init(command: .resetImage, selector: display.id))
-        return .result()
-    }
+    var request: CrispControlRequest { .init(command: .resetImage, selector: display.id) }
 }

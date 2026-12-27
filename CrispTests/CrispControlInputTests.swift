@@ -12,10 +12,10 @@ final class CrispControlInputTests: XCTestCase {
     )
 
     func testInputCommandsResolveTheDisplayAndPassTheTypedInput() {
-        let list = CrispControlModel.handle(Data(#"{"command":"listInputs","selector":"7"}"#.utf8), displays: [display])
+        let list = CrispControlModel.handle(#"{"command":"listInputs","selector":"7"}"#, displays: [display])
         XCTAssertEqual(list.inputListDisplayID, display.id)
         let set = CrispControlModel.handle(
-            Data(#"{"command":"setInput","selector":"37d8832a-2d66-02ca-b9f7-8f30a301b230","input":"0x11"}"#.utf8),
+            #"{"command":"setInput","selector":"37d8832a-2d66-02ca-b9f7-8f30a301b230","input":"0x11"}"#,
             displays: [display]
         )
         XCTAssertEqual(set.inputChange, .init(displayID: display.id, input: "0x11"))
@@ -24,7 +24,7 @@ final class CrispControlInputTests: XCTestCase {
     func testInputListEncodesCurrentAsNumberOrNull() throws {
         let cases: [(Int?, NSObject)] = [(17, NSNumber(value: 17)), (nil, NSNull())]
         for (current, expected) in cases {
-            let response = CrispControlResponse.success(inputs: .init(
+            let response = CrispControlResponse(inputs: .init(
                 displayID: display.id, uuid: "U", current: current, inputs: [.init(value: 17, name: "HDMI 1")]
             ))
             let data = CrispControlModel.encode(response)
@@ -52,7 +52,7 @@ final class CrispControlInputTests: XCTestCase {
             (#"{"command":"listInputs"}"#, "display is required")
         ]
         for (request, error) in cases {
-            let result = CrispControlModel.handle(Data(request.utf8), displays: [display, held, builtin])
+            let result = CrispControlModel.handle(request, displays: [display, held, builtin])
             XCTAssertEqual(result.response.error, error, request)
             XCTAssertNil(result.inputChange, request)
             XCTAssertNil(result.inputListDisplayID, request)

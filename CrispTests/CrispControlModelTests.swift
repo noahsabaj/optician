@@ -225,8 +225,8 @@ final class CrispControlModelTests: XCTestCase {
     }
 
     func testModelHandlesListAndGet() throws {
-        let list = CrispControlModel.handle(Data(#"{"command":"list"}"#.utf8), displays: [display])
-        XCTAssertEqual(list.response, .success(displays: [display]))
+        let list = CrispControlModel.handle(#"{"command":"list"}"#, displays: [display])
+        XCTAssertEqual(list.response, .init(displays: [display]))
         XCTAssertNil(list.brightnessChange)
         XCTAssertNil(list.brightnessBoostChange)
 
@@ -241,10 +241,10 @@ final class CrispControlModelTests: XCTestCase {
         XCTAssertEqual((listedDisplay["resolution"] as? [String: Any])?["logicalWidth"] as? Int, 2560)
 
         let get = CrispControlModel.handle(
-            Data(#"{"command":"getBrightness","display":7}"#.utf8),
+            #"{"command":"getBrightness","display":7}"#,
             displays: [display]
         )
-        XCTAssertEqual(get.response, .success(display: display))
+        XCTAssertEqual(get.response, .init(display: display))
         XCTAssertNil(get.brightnessChange)
         XCTAssertNil(get.brightnessBoostChange)
 
@@ -261,10 +261,10 @@ final class CrispControlModelTests: XCTestCase {
         // The CLI sends what was typed as a selector: an id, or a uuid in any case.
         for selector in ["7", "37d8832a-2d66-02ca-b9f7-8f30a301b230"] {
             let bySelector = CrispControlModel.handle(
-                Data(#"{"command":"getBrightness","selector":"\#(selector)"}"#.utf8),
+                #"{"command":"getBrightness","selector":"\#(selector)"}"#,
                 displays: [display]
             )
-            XCTAssertEqual(bySelector.response, .success(display: display), selector)
+            XCTAssertEqual(bySelector.response, .init(display: display), selector)
         }
     }
 
@@ -291,17 +291,17 @@ final class CrispControlModelTests: XCTestCase {
         ]
         for request in requests {
             let result = CrispControlModel.handle(
-                Data(request.utf8),
+                request,
                 displays: [display],
                 brightnessBoostState: { id in id == state.displayID ? state : nil }
             )
-            XCTAssertEqual(result.response, .success(brightnessBoost: state), request)
+            XCTAssertEqual(result.response, .init(brightnessBoost: state), request)
             XCTAssertNil(result.brightnessChange, request)
             XCTAssertNil(result.brightnessBoostChange, request)
         }
 
         let json = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: CrispControlModel.encode(.success(brightnessBoost: state)))
+            JSONSerialization.jsonObject(with: CrispControlModel.encode(.init(brightnessBoost: state)))
                 as? [String: Any]
         )
         let boost = try XCTUnwrap(json["brightnessBoost"] as? [String: Any])
@@ -320,7 +320,7 @@ final class CrispControlModelTests: XCTestCase {
             resolution: nil,
             brightnessBackend: .unknown
         )
-        let encoded = CrispControlModel.encode(.success(displays: [displayWithoutMode]))
+        let encoded = CrispControlModel.encode(.init(displays: [displayWithoutMode]))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         let encodedDisplay = try XCTUnwrap((json["displays"] as? [[String: Any]])?.first)
         XCTAssertNil(encodedDisplay["resolution"])
@@ -338,11 +338,11 @@ final class CrispControlModelTests: XCTestCase {
     func testHDRGetUsesLiveStateAndSetCreatesOneRequestedEffect() throws {
         let state = CrispControlHDRState(displayID: 7, enabled: true)
         let get = CrispControlModel.handle(
-            Data(#"{"command":"getHDR","selector":"7"}"#.utf8),
+            #"{"command":"getHDR","selector":"7"}"#,
             displays: [display],
             hdrState: { $0 == 7 ? state : nil }
         )
-        XCTAssertEqual(get.response, .success(hdr: state))
+        XCTAssertEqual(get.response, .init(hdr: state))
         XCTAssertNil(get.hdrChange)
 
         let json = try XCTUnwrap(
@@ -356,12 +356,12 @@ final class CrispControlModelTests: XCTestCase {
             ("7", true), ("37d8832a-2d66-02ca-b9f7-8f30a301b230", false)
         ] {
             let set = CrispControlModel.handle(
-                Data(#"{"command":"setHDR","selector":"\#(selector)","enabled":\#(enabled)}"#.utf8),
+                #"{"command":"setHDR","selector":"\#(selector)","enabled":\#(enabled)}"#,
                 displays: [display],
                 hdrState: { _ in state },
                 hdrMutationUUID: { _ in self.display.uuid }
             )
-            XCTAssertEqual(set.response, .success())
+            XCTAssertEqual(set.response, .success)
             XCTAssertEqual(
                 set.hdrChange,
                 .init(displayID: 7, displayUUID: "37D8832A-2D66-02CA-B9F7-8F30A301B230", enabled: enabled)
@@ -374,14 +374,14 @@ final class CrispControlModelTests: XCTestCase {
         )
         let fallbackState = CrispControlHDRState(displayID: 8, enabled: false)
         let fallbackGet = CrispControlModel.handle(
-            Data(#"{"command":"getHDR","display":8}"#.utf8),
+            #"{"command":"getHDR","display":8}"#,
             displays: [fallbackDisplay],
             hdrState: { _ in fallbackState }
         )
-        XCTAssertEqual(fallbackGet.response, .success(hdr: fallbackState))
+        XCTAssertEqual(fallbackGet.response, .init(hdr: fallbackState))
 
         let missingIdentity = CrispControlModel.handle(
-            Data(#"{"command":"setHDR","display":8,"enabled":true}"#.utf8),
+            #"{"command":"setHDR","display":8,"enabled":true}"#,
             displays: [fallbackDisplay],
             hdrState: { _ in fallbackState }
         )
@@ -392,7 +392,7 @@ final class CrispControlModelTests: XCTestCase {
     func testHDRRejectsBuiltinAndUnsupportedExternalDisplays() {
         let builtin = CrispControlDisplay(id: 9, name: "Built-in", brightness: 50, isBuiltin: true)
         let builtInResult = CrispControlModel.handle(
-            Data(#"{"command":"getHDR","display":9}"#.utf8),
+            #"{"command":"getHDR","display":9}"#,
             displays: [builtin],
             hdrState: { _ in .init(displayID: 9, enabled: true) }
         )
@@ -405,7 +405,7 @@ final class CrispControlModelTests: XCTestCase {
         )
 
         let unsupported = CrispControlModel.handle(
-            Data(#"{"command":"setHDR","display":7,"enabled":true}"#.utf8),
+            #"{"command":"setHDR","display":7,"enabled":true}"#,
             displays: [display]
         )
         XCTAssertEqual(unsupported.response, .failure("explicit HDR is unsupported for this external display"))
@@ -419,14 +419,14 @@ final class CrispControlModelTests: XCTestCase {
         )
         let state = CrispControlHDRState(displayID: 8, enabled: false)
         let get = CrispControlModel.handle(
-            Data(#"{"command":"getHDR","selector":"V1-M2-S3"}"#.utf8),
+            #"{"command":"getHDR","selector":"V1-M2-S3"}"#,
             displays: [fallbackDisplay],
             hdrState: { _ in state }
         )
-        XCTAssertEqual(get.response, .success(hdr: state))
+        XCTAssertEqual(get.response, .init(hdr: state))
 
         let set = CrispControlModel.handle(
-            Data(#"{"command":"setHDR","selector":"v1-m2-s3","enabled":true}"#.utf8),
+            #"{"command":"setHDR","selector":"v1-m2-s3","enabled":true}"#,
             displays: [fallbackDisplay],
             hdrState: { _ in state },
             hdrMutationUUID: { _ in "37D8832A-2D66-02CA-B9F7-8F30A301B230" }
@@ -440,7 +440,7 @@ final class CrispControlModelTests: XCTestCase {
             CrispControlModel.hdrSetResponse(
                 displayID: 7, enabled: true, accepted: true, liveEnabled: true
             ),
-            .success(hdr: .init(displayID: 7, enabled: true))
+            .init(hdr: .init(displayID: 7, enabled: true))
         )
         XCTAssertEqual(
             CrispControlModel.hdrSetResponse(
@@ -454,7 +454,7 @@ final class CrispControlModelTests: XCTestCase {
         XCTAssertFalse(uncertain.ok)
         XCTAssertTrue(uncertain.error?.contains("outcome is uncertain") == true)
         XCTAssertTrue(uncertain.error?.contains("crispctl hdr get <display>") == true)
-        XCTAssertEqual(CrispControlCLIModel.classify(CrispControlModel.encode(uncertain), for: .setHDR), .serverFailure)
+        XCTAssertEqual(CrispControlCLIModel.classify(uncertain), .serverFailure)
     }
 
     func testBoostedListGetAndSetUseTheLiveLogicalRange() throws {
@@ -468,25 +468,25 @@ final class CrispControlModelTests: XCTestCase {
         let enabled = CrispControlBrightnessBoostState(displayID: 7, eligible: true, enabled: true)
         let state: (UInt32) -> CrispControlBrightnessBoostState? = { $0 == 7 ? enabled : nil }
 
-        let list = CrispControlModel.handle(Data(#"{"command":"list"}"#.utf8), displays: [boosted])
+        let list = CrispControlModel.handle(#"{"command":"list"}"#, displays: [boosted])
         XCTAssertEqual(list.response.displays?.first?.brightness, 135)
         XCTAssertEqual(list.response.displays?.first?.maxBrightness, 160)
         let get = CrispControlModel.handle(
-            Data(#"{"command":"getBrightness","display":7}"#.utf8), displays: [boosted]
+            #"{"command":"getBrightness","display":7}"#, displays: [boosted]
         )
         XCTAssertEqual(get.response.display?.brightness, 135)
         XCTAssertEqual(get.response.display?.maxBrightness, 160)
 
         let accepted = CrispControlModel.handle(
-            Data(#"{"command":"setBrightness","display":7,"brightness":150}"#.utf8),
+            #"{"command":"setBrightness","display":7,"brightness":150}"#,
             displays: [boosted],
             brightnessBoostState: state
         )
-        XCTAssertEqual(accepted.response, .success())
+        XCTAssertEqual(accepted.response, .success)
         XCTAssertEqual(accepted.brightnessChange, .init(displayID: 7, brightness: 150))
 
         let tooHigh = CrispControlModel.handle(
-            Data(#"{"command":"setBrightness","display":7,"brightness":161}"#.utf8),
+            #"{"command":"setBrightness","display":7,"brightness":161}"#,
             displays: [boosted],
             brightnessBoostState: state
         )
@@ -500,7 +500,7 @@ final class CrispControlModelTests: XCTestCase {
         )
         func set(_ value: Double, state: CrispControlBrightnessBoostState?) -> CrispControlResult {
             CrispControlModel.handle(
-                Data(#"{"command":"setBrightness","display":7,"brightness":\#(value)}"#.utf8),
+                #"{"command":"setBrightness","display":7,"brightness":\#(value)}"#,
                 displays: [boosted],
                 brightnessBoostState: { _ in state }
             )
@@ -553,14 +553,14 @@ final class CrispControlModelTests: XCTestCase {
 
     func testSetEncodesOnlyOKAndCreatesRequestedBrightnessChange() {
         let result = CrispControlModel.handle(
-            Data(#"{"command":"setBrightness","display":7,"brightness":35}"#.utf8),
+            #"{"command":"setBrightness","display":7,"brightness":35}"#,
             displays: [display]
         )
-        XCTAssertEqual(result.response, .success())
+        XCTAssertEqual(result.response, .success)
         XCTAssertEqual(result.brightnessChange, .init(displayID: 7, brightness: 35))
         XCTAssertNil(result.brightnessBoostChange)
         let bySelector = CrispControlModel.handle(
-            Data(#"{"command":"setBrightness","selector":"37D8832A-2D66-02CA-B9F7-8F30A301B230","brightness":35}"#.utf8),
+            #"{"command":"setBrightness","selector":"37D8832A-2D66-02CA-B9F7-8F30A301B230","brightness":35}"#,
             displays: [display]
         )
         XCTAssertEqual(bySelector.brightnessChange, .init(displayID: 7, brightness: 35))
@@ -581,10 +581,10 @@ final class CrispControlModelTests: XCTestCase {
         ]
         for (request, enabled) in requests {
             let result = CrispControlModel.handle(
-                Data(request.utf8),
+                request,
                 displays: [display]
             )
-            XCTAssertEqual(result.response, .success(), request)
+            XCTAssertEqual(result.response, .success, request)
             XCTAssertNil(result.brightnessChange, request)
             XCTAssertEqual(result.brightnessBoostChange, .init(displayID: 7, enabled: enabled), request)
         }
@@ -593,15 +593,12 @@ final class CrispControlModelTests: XCTestCase {
     func testBrightnessBoostSetResponseTurnsServiceRefusalIntoServerFailure() {
         XCTAssertEqual(
             CrispControlModel.brightnessBoostSetResponse(enabled: true, accepted: true),
-            .success()
+            .success
         )
         let refused = CrispControlModel.brightnessBoostSetResponse(enabled: true, accepted: false)
         XCTAssertEqual(refused, .failure("extra brightness could not be enabled"))
         XCTAssertEqual(
-            CrispControlCLIModel.classify(
-                CrispControlModel.encode(refused),
-                for: .setBrightnessBoost
-            ),
+            CrispControlCLIModel.classify(refused),
             .serverFailure
         )
         XCTAssertEqual(
@@ -632,7 +629,7 @@ final class CrispControlModelTests: XCTestCase {
             #"{"command":"unknown"}"#
         ]
         for request in requests {
-            let result = CrispControlModel.handle(Data(request.utf8), displays: [display])
+            let result = CrispControlModel.handle(request, displays: [display])
             XCTAssertFalse(result.response.ok, request)
             XCTAssertNil(result.brightnessChange, request)
             XCTAssertNil(result.brightnessBoostChange, request)
@@ -676,13 +673,13 @@ final class CrispControlModelTests: XCTestCase {
         let displays = [display, held]
         // Toggling a connected display asks for a disconnect...
         let byID = CrispControlModel.handle(
-            Data(#"{"command":"toggleDisplay","selector":"7"}"#.utf8), displays: displays
+            #"{"command":"toggleDisplay","selector":"7"}"#, displays: displays
         )
         XCTAssertEqual(byID.connectionChange, .init(uuid: display.uuid!, connect: false))
         // ...and toggling a held one asks for the opposite, found by uuid in any
         // case, which is the only handle that survives the disconnect.
         let byUUID = CrispControlModel.handle(
-            Data(#"{"command":"toggleDisplay","selector":"decc7cef-5e36-4e9b-8f18-ce11ae5902ad"}"#.utf8),
+            #"{"command":"toggleDisplay","selector":"decc7cef-5e36-4e9b-8f18-ce11ae5902ad"}"#,
             displays: displays
         )
         XCTAssertEqual(byUUID.connectionChange, .init(uuid: held.uuid!, connect: true))
@@ -690,7 +687,7 @@ final class CrispControlModelTests: XCTestCase {
         XCTAssertNil(byID.hdrChange)
         // The legacy numeric field still selects.
         let legacy = CrispControlModel.handle(
-            Data(#"{"command":"disconnectDisplay","display":7}"#.utf8), displays: displays
+            #"{"command":"disconnectDisplay","display":7}"#, displays: displays
         )
         XCTAssertEqual(legacy.connectionChange, .init(uuid: display.uuid!, connect: false))
     }
@@ -701,7 +698,7 @@ final class CrispControlModelTests: XCTestCase {
             (#"{"command":"connectDisplay","selector":"7"}"#, display),
             (#"{"command":"disconnectDisplay","selector":"9"}"#, held)
         ] {
-            let result = CrispControlModel.handle(Data(request.utf8), displays: [display, held])
+            let result = CrispControlModel.handle(request, displays: [display, held])
             XCTAssertTrue(result.response.ok, request)
             XCTAssertNil(result.connectionChange, request)
             XCTAssertEqual(result.response.display?.uuid, subject.uuid, request)
@@ -710,7 +707,7 @@ final class CrispControlModelTests: XCTestCase {
 
     func testConnectionResponseReportsTheSettledState() throws {
         let result = CrispControlModel.handle(
-            Data(#"{"command":"disconnectDisplay","selector":"7"}"#.utf8), displays: [display, held]
+            #"{"command":"disconnectDisplay","selector":"7"}"#, displays: [display, held]
         )
         XCTAssertEqual(result.response.display?.connected, false)
         XCTAssertEqual(result.response.display?.id, display.id)
@@ -731,7 +728,7 @@ final class CrispControlModelTests: XCTestCase {
             (#"{"command":"disconnectDisplay","selector":"3"}"#, [anonymous])
         ]
         for (request, displays) in cases {
-            let result = CrispControlModel.handle(Data(request.utf8), displays: displays)
+            let result = CrispControlModel.handle(request, displays: displays)
             XCTAssertFalse(result.response.ok, request)
             XCTAssertNil(result.connectionChange, request)
         }
@@ -744,7 +741,7 @@ final class CrispControlModelTests: XCTestCase {
         let decoded = try JSONDecoder().decode(CrispControlDisplay.self, from: Data(legacy.utf8))
         XCTAssertNil(decoded.connected)
         let result = CrispControlModel.handle(
-            Data(#"{"command":"toggleDisplay","selector":"a"}"#.utf8), displays: [decoded]
+            #"{"command":"toggleDisplay","selector":"a"}"#, displays: [decoded]
         )
         XCTAssertEqual(result.connectionChange, .init(uuid: "A", connect: false))
     }
@@ -753,6 +750,6 @@ final class CrispControlModelTests: XCTestCase {
         _ json: String,
         _ command: CrispControlRequest.Command
     ) -> CrispControlCLIModel.ResponseResult {
-        CrispControlCLIModel.classify(Data(json.utf8), for: command)
+        CrispControlCLIModel.classify(try? JSONDecoder().decode(CrispControlResponse.self, from: Data(json.utf8)))
     }
 }

@@ -8,7 +8,7 @@ final class CrispControlVirtualDisplayTests: XCTestCase {
 
     private func set(_ selector: String, _ enabled: Bool, in virtuals: [CrispControlVirtualDisplay]) -> CrispControlResult {
         CrispControlModel.handle(
-            Data(#"{"command":"setVirtualDisplay","selector":"\#(selector)","enabled":\#(enabled)}"#.utf8),
+            #"{"command":"setVirtualDisplay","selector":"\#(selector)","enabled":\#(enabled)}"#,
             displays: [], virtualDisplays: virtuals
         )
     }
@@ -16,7 +16,7 @@ final class CrispControlVirtualDisplayTests: XCTestCase {
     /// Scripts parse this reply, so its field names are the contract.
     func testListRepliesWithEveryVirtualDisplayUnderStableKeys() throws {
         let list = CrispControlModel.handle(
-            Data(#"{"command":"listVirtualDisplays"}"#.utf8), displays: [], virtualDisplays: [virtual("V1", "Headless", active: true)]
+            #"{"command":"listVirtualDisplays"}"#, displays: [], virtualDisplays: [virtual("V1", "Headless", active: true)]
         )
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: CrispControlModel.encode(list.response)) as? [String: Any])
         let listed = try XCTUnwrap((json["virtualDisplays"] as? [[String: Any]])?.first)
@@ -30,7 +30,7 @@ final class CrispControlVirtualDisplayTests: XCTestCase {
         // Already in the asked state: succeeds with the display and changes nothing.
         let already = set("Desk", true, in: virtuals)
         XCTAssertNil(already.virtualDisplayChange)
-        XCTAssertEqual(already.response, .success(virtualDisplay: virtuals[1]))
+        XCTAssertEqual(already.response, .init(virtualDisplay: virtuals[1]))
         XCTAssertNil(set("V1", false, in: virtuals).virtualDisplayChange)
     }
 
@@ -39,7 +39,7 @@ final class CrispControlVirtualDisplayTests: XCTestCase {
         XCTAssertEqual(set("TV", true, in: shared).response, .failure("2 virtual displays are named 'TV'; use an id: V1, V2"))
         XCTAssertEqual(set("Nope", true, in: shared).response, .failure("no virtual display named 'Nope'; virtual displays: TV, tv"))
         XCTAssertEqual(set("Nope", true, in: []).response, .failure("no virtual display named 'Nope'; virtual displays: none saved"))
-        let missing = CrispControlModel.handle(Data(#"{"command":"setVirtualDisplay","selector":"V1"}"#.utf8), displays: [])
+        let missing = CrispControlModel.handle(#"{"command":"setVirtualDisplay","selector":"V1"}"#, displays: [])
         XCTAssertEqual(missing.response, .failure("virtual display and on|off are required"))
     }
 
@@ -47,9 +47,9 @@ final class CrispControlVirtualDisplayTests: XCTestCase {
 
     private func edit(_ arguments: [String], in virtuals: [CrispControlVirtualDisplay] = []) -> CrispControlResult {
         guard case .request(let request) = CrispControlCLIModel.parse(arguments: arguments) else {
-            XCTFail("\(arguments) did not parse"); return .init(.failure("parse"), nil, nil, nil)
+            XCTFail("\(arguments) did not parse"); return .init(response: .failure("parse"))
         }
-        return CrispControlModel.handle((try? CrispControlModel.encode(request)) ?? Data(), displays: [], virtualDisplays: virtuals)
+        return CrispControlModel.handle(request, displays: [], virtualDisplays: virtuals)
     }
 
     func testCreateFillsTheEditorDefaults() {

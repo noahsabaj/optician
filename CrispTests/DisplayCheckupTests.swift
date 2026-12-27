@@ -234,10 +234,10 @@ final class CheckupCommandTests: XCTestCase {
             return XCTFail("not a request")
         }
         XCTAssertEqual(request.command, .checkup)
-        let result = CrispControlModel.handle(try JSONEncoder().encode(request), displays: [display])
+        let result = CrispControlModel.handle(request, displays: [display])
         XCTAssertEqual(result.response.display?.id, 4)
         let missing = CrispControlRequest(command: .checkup, selector: "9")
-        XCTAssertEqual(CrispControlModel.handle(try JSONEncoder().encode(missing), displays: [display]).response.ok, false)
+        XCTAssertEqual(CrispControlModel.handle(missing, displays: [display]).response.ok, false)
     }
 
     func testPrintsOneBlockPerFinding() {

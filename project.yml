@@ -54,6 +54,7 @@ targets:
       - path: Sources/crispctl
       - path: Crisp/Models/CrispControlModel.swift
       - path: Crisp/Models/CrispControlModes.swift
+      - path: Crisp/Models/CrispControlSocket.swift
       - path: Crisp/Models/BrightnessKeySteps.swift
     settings:
       base:

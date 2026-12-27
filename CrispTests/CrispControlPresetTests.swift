@@ -9,8 +9,8 @@ final class CrispControlPresetTests: XCTestCase {
             id: "11111111-2222-3333-4444-555555555555", name: "Night",
             captures: ["brightness", "imageAdjustment"], displays: ["37D8832A-2D66-02CA-B9F7-8F30A301B230"], active: true
         )
-        let list = CrispControlModel.handle(Data(#"{"command":"listPresets"}"#.utf8), displays: [], presets: [preset])
-        XCTAssertEqual(list.response, .success(presets: [preset]))
+        let list = CrispControlModel.handle(#"{"command":"listPresets"}"#, displays: [], presets: [preset])
+        XCTAssertEqual(list.response, .init(presets: [preset]))
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: CrispControlModel.encode(list.response)) as? [String: Any]
         )
@@ -26,7 +26,7 @@ final class CrispControlPresetTests: XCTestCase {
         let presets = [preset("AAAA", "Night"), preset("BBBB", "Work"), preset("CCCC", "work"), preset("Night", "Other")]
         func apply(_ selector: String) -> CrispControlResult {
             CrispControlModel.handle(
-                Data(#"{"command":"applyPreset","selector":"\#(selector)"}"#.utf8), displays: [], presets: presets
+                #"{"command":"applyPreset","selector":"\#(selector)"}"#, displays: [], presets: presets
             )
         }
         // An id wins over a name, even another preset's name; a name matches in any case.
@@ -37,9 +37,9 @@ final class CrispControlPresetTests: XCTestCase {
         XCTAssertNil(apply("WORK").presetToApply)
         XCTAssertEqual(apply("WORK").response, .failure("2 presets are named 'WORK'; use an id: BBBB, CCCC"))
         XCTAssertEqual(apply("Day").response, .failure("no preset named 'Day'; presets: Night, Work, work, Other"))
-        let none = CrispControlModel.handle(Data(#"{"command":"applyPreset","selector":"Day"}"#.utf8), displays: [])
+        let none = CrispControlModel.handle(#"{"command":"applyPreset","selector":"Day"}"#, displays: [])
         XCTAssertEqual(none.response, .failure("no preset named 'Day'; presets: none saved"))
-        let missing = CrispControlModel.handle(Data(#"{"command":"applyPreset"}"#.utf8), displays: [])
+        let missing = CrispControlModel.handle(#"{"command":"applyPreset"}"#, displays: [])
         XCTAssertEqual(missing.response, .failure("preset is required"))
     }
 }

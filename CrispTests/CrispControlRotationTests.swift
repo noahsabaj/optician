@@ -7,7 +7,7 @@ final class CrispControlRotationTests: XCTestCase {
     )
 
     private func handle(_ request: String, displays: [CrispControlDisplay]? = nil) -> CrispControlResult {
-        CrispControlModel.handle(Data(request.utf8), displays: displays ?? [display], rotation: { $0 == 7 ? 90 : nil })
+        CrispControlModel.handle(request, displays: displays ?? [display], rotation: { $0 == 7 ? 90 : nil })
     }
 
     func testRotationIsReadAndOnlyAnotherRotationIsAChange() {
