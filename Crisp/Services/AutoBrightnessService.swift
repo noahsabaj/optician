@@ -33,8 +33,6 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// 0.0-1.0; 0 means unavailable or no built-in.
-    private var builtinBrightness: Double = 0
     private var lastAppliedBrightness: Double = -1
 
     /// Per-display offset from the built-in (external minus built-in, percent). In memory only, kept across
@@ -100,12 +98,13 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
         } else {
             lastExternalManualAdjust = Date()
             guard relativeMode else { return }
-            offsets[display.displayID] = value - (readBuiltinBrightness() ?? builtinBrightness) * 100.0
+            // None with the lid closed: the first apply after that pins it. Against a built-in that counts as dark, the
+            // whole level would be the offset, and opening the lid would send the display to full.
+            offsets[display.displayID] = readBuiltinBrightness().map { value - $0 * 100.0 }
         }
     }
 
     private func applyBrightness(builtin: Double?, force: Bool = false) {
-        builtinBrightness = builtin ?? 0
         // A read of 0 is real (a failed read is nil), so externals follow the built-in all the way down (#288).
         guard let builtin else { return }
 
