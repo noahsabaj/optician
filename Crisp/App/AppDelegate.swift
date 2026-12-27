@@ -83,9 +83,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Self.log.notice("Accessibility not trusted at launch, key tap not started; re-checking at 1 s and 3 s")
             for delay in [1.0, 3.0] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    if AXIsProcessTrusted() {
-                        BrightnessKeyService.shared.start()
-                    } else if delay == 3.0 {
+                    BrightnessKeyService.shared.startIfTrusted()
+                    if delay == 3.0, !AXIsProcessTrusted() {
                         Self.log.notice("Accessibility still not trusted after 3 s, brightness keys stay off until armed from the panel")
                     }
                 }

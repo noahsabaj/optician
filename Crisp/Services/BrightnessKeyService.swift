@@ -33,9 +33,11 @@ final class BrightnessKeyService: @unchecked Sendable {
     private var runLoopSource: CFRunLoopSource?
     /// Retained Unmanaged reference passed into the C callback. Released in stop().
     private var selfRetained: Unmanaged<BrightnessKeyService>?
-    /// systemUptime of the last tap disable. retryUntilArmed waits rearmSettleDelay past it, since a re-arm
-    /// during an unresolved revoke freezes input.
+    /// systemUptime of the last tap disable; 0 before the first, so the initial grant arms at once.
     private var disabledAt: TimeInterval = 0
+    /// Outlasts the AXIsProcessTrusted()/TCC lag after a revoke; re-arming earlier churns and freezes input.
+    private static let rearmSettleDelay: TimeInterval = 3.0
+    private var isSettled: Bool { ProcessInfo.processInfo.systemUptime - disabledAt >= Self.rearmSettleDelay }
     /// What the tap thread and the main thread share.
     private struct TapState {
         /// The current tap has received an event. On macOS 27.3 a tap made under "Choose Apps" never does (KeyAccess).
@@ -88,11 +90,9 @@ final class BrightnessKeyService: @unchecked Sendable {
     var asked = false
 
     var access: KeyAccess {
-        var split = false
-        if #available(macOS 27.3, *) { split = true }
-        return .resolve(
-            splitPermissions: split, axTrusted: AXIsProcessTrusted(),
-            postAccess: split && CGPreflightPostEventAccess(),
+        .resolve(
+            splitPermissions: KeyAccess.isSplit, axTrusted: AXIsProcessTrusted(),
+            postAccess: KeyAccess.isSplit && CGPreflightPostEventAccess(),
             heardEvent: tapState.withLock { $0.heardEvent }, trustedSinceLaunch: trustedSinceLaunch)
     }
 
@@ -118,9 +118,10 @@ final class BrightnessKeyService: @unchecked Sendable {
     // MARK: - Start / Stop
 
     /// Starts the tap whenever trust is effective, not only at launch: after an upgrade the launch-time
-    /// check can read false while macOS re-validates the bundle.
+    /// check can read false while macOS re-validates the bundle. At each activation and panel open, so a grant
+    /// works at once. Never without trust: making a tap then shows the system's prompt.
     func startIfTrusted() {
-        if AXIsProcessTrusted() { start() }
+        if isSettled, AXIsProcessTrusted() { start() }
     }
 
     /// Safe to call multiple times: a running tap is not re-created.
@@ -187,55 +188,44 @@ final class BrightnessKeyService: @unchecked Sendable {
     }
 
     // MARK: - Accessibility retry
-    // No system notification exists for trust changes, so poll and retry on app activation. Never give up
-    // after a timeout: the feature would stay dead until a restart.
+    // No system notification exists for trust changes, so poll. Never give up after a timeout: the feature would
+    // stay dead until a restart.
 
     private var pollTimer: Timer?
-    private var activationObserver: NSObjectProtocol?
 
     private func retryUntilArmed() {
-        // ponytail: unbounded 2s poll; tapCreate is cheap. The activation observer makes it feel instant.
-        if pollTimer == nil {
-            Self.log.notice("key tap refused (Accessibility not granted for this build?), retrying every 2 s")
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
-                // The timer stays out of the main-actor block below. Handing it in reads as
-                // a race even though both halves run on the main run loop.
-                guard let self else { timer.invalidate(); return }
-                // Scheduled from the main actor, so it fires on the main run loop.
-                MainActor.assumeIsolated { self.armIfSettled() }
-            }
-        }
-        if activationObserver == nil {
-            activationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.armIfSettled() }
-            }
+        // ponytail: unbounded 2s poll; tapCreate is cheap. startIfTrusted makes it feel instant.
+        guard pollTimer == nil else { return }
+        Self.log.notice("key tap refused (Accessibility not granted for this build?), retrying every 2 s")
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
+            // The timer stays out of the main-actor block below. Handing it in reads as
+            // a race even though both halves run on the main run loop.
+            guard let self else { timer.invalidate(); return }
+            // Scheduled from the main actor, so it fires on the main run loop.
+            MainActor.assumeIsolated { self.armIfSettled() }
         }
     }
 
-    /// Outlasts the AXIsProcessTrusted()/TCC lag after a revoke; re-arming earlier churns and freezes input.
-    private static let rearmSettleDelay: TimeInterval = 3.0
-
-    /// disabledAt is 0 on the initial grant flow, so this arms immediately then.
     private func armIfSettled() {
-        guard ProcessInfo.processInfo.systemUptime - disabledAt >= Self.rearmSettleDelay else { return }
+        guard isSettled else { return }
         let trusted = AXIsProcessTrusted()
         // A removal can disable the tap before the watchdog sees trust drop.
         if !trusted { trustedSinceLaunch = false }
         // On 27.3 a "Choose Apps" grant with no app set to Always lets the tap be made while trust reads false;
-        // the watchdog then tears it down every 4 s.
-        if #available(macOS 27.3, *), !trusted { return }
-        start()
+        // the watchdog then tears it down every 4 s. Before 27.3 making the tap is the only sure test (see start).
+        if trusted || !KeyAccess.isSplit { start() }
     }
 
     private func stopRetrying() {
         pollTimer?.invalidate()
         pollTimer = nil
-        if let obs = activationObserver {
-            NotificationCenter.default.removeObserver(obs)
-            activationObserver = nil
-        }
+    }
+
+    /// After a disable or a revoke: the retry arms it again once trust has settled.
+    private func tearDownAfterDisable() {
+        disabledAt = ProcessInfo.processInfo.systemUptime
+        stop()
+        retryUntilArmed()
     }
 
     // MARK: - Trust watchdog
@@ -255,9 +245,7 @@ final class BrightnessKeyService: @unchecked Sendable {
                 guard self.eventTap != nil, !AXIsProcessTrusted() else { return }
                 Self.log.notice("Accessibility trust dropped, tearing the key tap down")
                 self.trustedSinceLaunch = false
-                self.disabledAt = ProcessInfo.processInfo.systemUptime
-                self.stop()
-                self.retryUntilArmed()
+                self.tearDownAfterDisable()
             }
         }
     }
@@ -283,13 +271,7 @@ final class BrightnessKeyService: @unchecked Sendable {
         if type.rawValue == CGEventType.tapDisabledByTimeout.rawValue ||
            type.rawValue == CGEventType.tapDisabledByUserInput.rawValue {
             Self.log.notice("key tap disabled by the system (\(type.rawValue == CGEventType.tapDisabledByTimeout.rawValue ? "timeout" : "user input", privacy: .public)), re-arming after settle")
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.disabledAt = ProcessInfo.processInfo.systemUptime
-                    self.stop()
-                    self.retryUntilArmed()
-                }
-            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.tearDownAfterDisable() } }
             return Unmanaged.passUnretained(event)
         }
 
