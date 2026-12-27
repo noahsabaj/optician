@@ -645,11 +645,7 @@ private struct AdvancedDisplayPage: View {
     }
 
     private func loadProfiles() async {
-        let loaded = await ColorProfileService.shared.enumerateProfiles(for: display.displayUUID)
-        let current = ColorProfileService.shared.currentProfileURL(for: display.displayID)
-        profiles = loaded
-        // Match by path: the registry URL and FileManager's can differ in percent-encoding.
-        profilePath = loaded.first(where: { $0.path.path == current?.path })?.path ?? current
+        (profiles, profilePath) = await ColorProfileService.shared.profiles(for: display)
     }
 
     private func makeMain() {

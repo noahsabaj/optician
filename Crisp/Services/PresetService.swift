@@ -495,11 +495,9 @@ final class PresetService: ObservableObject, @unchecked Sendable {
             }
         case .profile(let path):
             guard ColorProfileService.shared.currentProfileURL(for: displayID)?.path != path else { return }
-            guard let profile = ICCProfile(url: URL(fileURLWithPath: path)) else {
+            if !ColorProfileService.shared.setProfile(ICCProfile(url: URL(fileURLWithPath: path)), for: displayID) {
                 Self.log.info("display \(displayID): color profile \(path, privacy: .public) is gone")
-                return
             }
-            ColorProfileService.shared.setProfile(profile, for: displayID)
         }
     }
 

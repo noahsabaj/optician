@@ -62,20 +62,7 @@ struct ColorProfileView: View {
     private func loadProfiles() async {
         // Spinner only on first load; silent re-snap when refreshing a populated list.
         isLoading = profiles.isEmpty
-        let displayID = display.displayID
-        let displayUUID = display.displayUUID
-        let svc = ColorProfileService.shared
-        let loaded = await svc.enumerateProfiles(for: displayUUID)
-        let currentURL = svc.currentProfileURL(for: displayID)
-        profiles = loaded
-        // Snap by file path: the registry URL and FileManager's can differ in percent-encoding, and the
-        // selection shows unset unless the path matches.
-        if let cur = currentURL,
-           let match = loaded.first(where: { $0.path.path == cur.path }) {
-            selectedPath = match.path
-        } else {
-            selectedPath = currentURL
-        }
+        (profiles, selectedPath) = await ColorProfileService.shared.profiles(for: display)
         isLoading = false
     }
 
