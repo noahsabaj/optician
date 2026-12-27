@@ -194,11 +194,9 @@ final class MirroredModeService: ObservableObject {
 
     func teardownAll() {
         for physicalID in active.keys {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { continue }
-            CGConfigureDisplayMirrorOfDisplay(cfg, physicalID, kCGNullDirectDisplay)
-            if CGCompleteDisplayConfiguration(cfg, .forSession) != .success {
-                CGCancelDisplayConfiguration(cfg)
+            _ = CGHelpers.transaction(.forSession) { config in
+                CGConfigureDisplayMirrorOfDisplay(config, physicalID, kCGNullDirectDisplay)
+                return true
             }
         }
         active.removeAll()

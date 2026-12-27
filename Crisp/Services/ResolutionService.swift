@@ -214,22 +214,7 @@ final class ResolutionService: @unchecked Sendable {
         on displayID: CGDirectDisplayID,
         scope: CGConfigureOption = .forSession
     ) async -> Bool {
-        await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success,
-                  let cfg = config else {
-                return false
-            }
-
-            let result = CGConfigureDisplayWithDisplayMode(cfg, displayID, cgMode, nil)
-            guard result == .success else {
-                CGCancelDisplayConfiguration(cfg)
-                return false
-            }
-
-            let complete = CGCompleteDisplayConfiguration(cfg, scope)
-            return complete == .success
-        }
+        await CGHelpers.configureDisplays(scope) { CGConfigureDisplayWithDisplayMode($0, displayID, cgMode, nil) == .success }
     }
 
     // MARK: - CGSConfigureDisplayMode fallback (private API)
@@ -259,13 +244,7 @@ final class ResolutionService: @unchecked Sendable {
 
     /// Blocks: call it off the main thread.
     nonisolated private static func commitCGS(modeID: Int32, on displayID: CGDirectDisplayID, scope: CGConfigureOption) -> Bool {
-        var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { return false }
-        guard CGSConfigureDisplayMode(cfg, displayID, modeID) == .success else {
-            CGCancelDisplayConfiguration(cfg)
-            return false
-        }
-        return CGCompleteDisplayConfiguration(cfg, scope) == .success
+        CGHelpers.transaction(scope) { CGSConfigureDisplayMode($0, displayID, modeID) == .success }
     }
 
     // MARK: - Trial

@@ -15,26 +15,13 @@ final class MirrorService: @unchecked Sendable {
 
     // MARK: - Enable
 
-    /// Timeout-guarded via `CGHelpers.runWithTimeout` so `CGCompleteDisplayConfiguration` cannot block on
-    /// WindowServer IPC forever.
     @discardableResult
     func enableMirror(source: CGDirectDisplayID, target: CGDirectDisplayID) async -> Bool {
         // Mirroring a display onto itself is invalid and causes undefined CG behaviour.
         guard source != target else {
             return false
         }
-        return await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success,
-                  let cfg = config else { return false }
-            CGConfigureDisplayMirrorOfDisplay(cfg, target, source)
-            let result = CGCompleteDisplayConfiguration(cfg, .forSession)
-            if result != .success {
-                CGCancelDisplayConfiguration(cfg)
-                return false
-            }
-            return true
-        }
+        return await setMirror(of: target, to: source)
     }
 
     // MARK: - Query (source perspective)
@@ -47,16 +34,12 @@ final class MirrorService: @unchecked Sendable {
 
     @discardableResult
     func disableMirror(displayID: CGDirectDisplayID) async -> Bool {
-        return await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success,
-                  let cfg = config else { return false }
-            CGConfigureDisplayMirrorOfDisplay(cfg, displayID, kCGNullDirectDisplay)
-            let result = CGCompleteDisplayConfiguration(cfg, .forSession)
-            if result != .success {
-                CGCancelDisplayConfiguration(cfg)
-                return false
-            }
+        await setMirror(of: displayID, to: kCGNullDirectDisplay)
+    }
+
+    private func setMirror(of target: CGDirectDisplayID, to source: CGDirectDisplayID) async -> Bool {
+        await CGHelpers.configureDisplays(.forSession) { config in
+            CGConfigureDisplayMirrorOfDisplay(config, target, source)
             return true
         }
     }

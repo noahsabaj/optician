@@ -57,26 +57,14 @@ class ArrangementService {
         return await applyOrigins(origins)
     }
 
-    /// One atomic transaction inside `CGHelpers.runWithTimeout`. Every caller is a user action, so it
-    /// commits `.permanently`: with `.forSession` macOS put its stored arrangement back at the next login
-    /// (#193).
+    /// One atomic transaction. Every caller is a user action, so it commits `.permanently`: with
+    /// `.forSession` macOS put its stored arrangement back at the next login (#193).
     private func applyOrigins(_ origins: [(id: CGDirectDisplayID, x: Int, y: Int)]) async -> Bool {
-        await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success,
-                  let cfg = config else { return false }
+        await CGHelpers.configureDisplays(.permanently) { config in
             for o in origins {
                 // A stored origin can be any number (a hand-edited preset); Int32() traps outside its range.
-                guard let x = Int32(exactly: o.x), let y = Int32(exactly: o.y) else {
-                    CGCancelDisplayConfiguration(cfg)
-                    return false
-                }
-                CGConfigureDisplayOrigin(cfg, o.id, x, y)
-            }
-            let result = CGCompleteDisplayConfiguration(cfg, .permanently)
-            if result != .success {
-                CGCancelDisplayConfiguration(cfg)
-                return false
+                guard let x = Int32(exactly: o.x), let y = Int32(exactly: o.y) else { return false }
+                CGConfigureDisplayOrigin(config, o.id, x, y)
             }
             return true
         }

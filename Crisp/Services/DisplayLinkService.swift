@@ -48,14 +48,9 @@ enum DisplayLinkService {
     /// Blocks while the link retrains, for up to two seconds: call it off the main thread, and only with a
     /// format from `formats(for:)`.
     static func apply(_ format: DisplayLinkFormat, to displayID: CGDirectDisplayID, scope: CGConfigureOption) -> Bool {
-        var config: CGDisplayConfigRef?
-        guard let configure, CGBeginDisplayConfiguration(&config) == .success, let config else { return false }
+        guard let configure else { return false }
         let (low, high) = format.registers
-        guard configure(config, displayID, low, high) == .success else {
-            CGCancelDisplayConfiguration(config)
-            return false
-        }
-        return CGCompleteDisplayConfiguration(config, scope) == .success
+        return CGHelpers.transaction(scope) { configure($0, displayID, low, high) == .success }
     }
 
     /// `apply` with the usual cap on a WindowServer call, then a wait until macOS reports the format in use.
