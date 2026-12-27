@@ -215,13 +215,8 @@ final class MirroredModeService: ObservableObject {
 
         // Registration pops macOS's picker, which trips the panel's auto-dismiss (as in
         // VirtualDisplayService.create).
-        PanelOpenGuard.suppressAutoDismiss = true
-        defer {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                PanelOpenGuard.suppressAutoDismiss = false
-            }
-        }
+        let release = PanelOpenGuard.holdOff(for: 1.5)
+        defer { release() }
 
         let descriptor = CGVirtualDisplayDescriptor()
         let mm = CGDisplayScreenSize(display.displayID)

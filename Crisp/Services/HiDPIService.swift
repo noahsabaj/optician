@@ -109,20 +109,9 @@ final class HiDPIService: @unchecked Sendable {
     /// It runs on scriptQueue: it waits for the password dialog (minutes), and the key tap and wake chain
     /// run on main.
     func executePrivilegedCommand(_ command: String) async -> String? {
-        // The auth dialog steals key focus and would trip the panel's auto-dismiss; suppress it, and keep
-        // suppressing briefly after it closes.
-        PanelOpenGuard.suppressAutoDismiss = true
-        let generation = PanelOpenGuard.suppressGeneration
-        defer {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                // Skip if a newer suppression window opened since (caller wraps a whole
-                // soft-reconnect in one); resetting here would clear it mid-reconnect.
-                if PanelOpenGuard.suppressGeneration == generation {
-                    PanelOpenGuard.suppressAutoDismiss = false
-                }
-            }
-        }
+        // The auth dialog steals key focus and would trip the panel's auto-dismiss.
+        let release = PanelOpenGuard.holdOff(for: 0.5)
+        defer { release() }
         return await withCheckedContinuation { continuation in
             Self.scriptQueue.async {
                 let script = """

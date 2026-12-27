@@ -133,13 +133,8 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
               pixelsWide > 0, pixelsHigh > 0 else { return false }
         // Registration pops macOS's own "what to show" picker, which steals key focus and
         // would trip the panel's auto-dismiss; harmless at launch since the panel isn't open then.
-        PanelOpenGuard.suppressAutoDismiss = true
-        defer {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                PanelOpenGuard.suppressAutoDismiss = false
-            }
-        }
+        let release = PanelOpenGuard.holdOff(for: 1.5)
+        defer { release() }
 
         let w = config.width
         let h = config.height
