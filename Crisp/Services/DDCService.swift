@@ -15,6 +15,11 @@ final class DDCService: @unchecked Sendable {
 
     static let brightnessVCP: UInt8 = 0x10
     static let volumeVCP: UInt8     = 0x62
+    /// The least time between two writes to one display (docs/ddc-notes.md): about 20 per second.
+    static let writeSpacing: TimeInterval = 0.05
+
+    static func raw(percent: Double, max: UInt16) -> UInt16 { UInt16((percent / 100.0 * Double(max)).rounded()) }
+    static func percent(raw: UInt16, max: UInt16) -> Double { Double(raw) / Double(max) * 100.0 }
 
     /// See docs/ddc-notes.md for log categories. Serials never appear in logs.
     private static let log = Logger("ddc")

@@ -68,6 +68,14 @@ final class CombinedBrightnessMathTests: XCTestCase {
         )
     }
 
+    /// Gamma covers the way from the monitor's darkest backlight to black, and nothing above it.
+    func testGammaDimsOnlyBelowTheBlendThreshold() {
+        XCTAssertEqual(CombinedBrightnessMath.gammaShare(ofDDC: 0), 0)
+        XCTAssertEqual(CombinedBrightnessMath.gammaShare(ofDDC: 7.5), 50)
+        XCTAssertEqual(CombinedBrightnessMath.gammaShare(ofDDC: 15), 100)
+        XCTAssertEqual(CombinedBrightnessMath.gammaShare(ofDDC: 80), 100)
+    }
+
     /// A factor from disk stays in the range of its slider, and reads as an equal match when it is no number.
     func testFineTuningIsClampedToItsRange() {
         XCTAssertEqual(CombinedBrightnessMath.validAdjustment(0.75), 0.75)

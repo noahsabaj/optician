@@ -253,11 +253,7 @@ struct BrightnessSliderView: View {
         if row.lostHardware != lostHardware { withAnimation(.panelResize) { lostHardware = row.lostHardware } }
         // Software by choice or in HDR: writes still ack, so the latch alone would say "DDC" while brightness
         // goes through gamma.
-        if row.shown == .software {
-            ddcStatus = .some(false)
-            return
-        }
-        ddcStatus = BrightnessService.shared.isDDCAvailable(for: display.displayID)
+        ddcStatus = row.shown == .software ? false : BrightnessService.shared.isDDCAvailable(for: display.displayID)
     }
 
     private var brightnessStep: Double { 10.0 }

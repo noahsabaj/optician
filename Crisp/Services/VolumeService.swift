@@ -116,7 +116,7 @@ final class VolumeService: ObservableObject {
                 self.rememberCapable(uuid)
                 // Adopt the hardware level only while the writer is idle, so a stale read never fights a drag.
                 if self.pending[id] == nil, !self.pumpActive.contains(id) {
-                    display.volume = Double(result.current) / Double(volumeMax) * 100.0
+                    display.volume = DDCService.percent(raw: result.current, max: volumeMax)
                 }
             }
         }
@@ -149,10 +149,10 @@ final class VolumeService: ObservableObject {
     private func pump(for id: CGDirectDisplayID) {
         guard !pumpActive.contains(id), let percent = pending.removeValue(forKey: id) else { return }
         pumpActive.insert(id)
-        let raw = UInt16((percent / 100.0 * Double(ddcMax[id] ?? 100)).rounded())
+        let raw = DDCService.raw(percent: percent, max: ddcMax[id] ?? 100)
         DDCService.shared.writeAsync(displayID: id, command: DDCService.volumeVCP, value: raw) { _ in
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 50_000_000)  // MCCS write spacing
+                try? await Task.sleep(for: .seconds(DDCService.writeSpacing))
                 self.pumpActive.remove(id)
                 self.pump(for: id)
             }
