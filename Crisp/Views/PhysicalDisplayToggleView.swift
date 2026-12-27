@@ -61,9 +61,7 @@ struct DisconnectDisplayRow: View {
         busy = true
         errorMessage = nil
         Task { @MainActor in
-            let result = await service.disconnect(display)
-            displayManager.refreshDisplays()
-            if case .failure(let err) = result {
+            if case .failure(let err) = await displayManager.disconnect(display) {
                 errorMessage = err.description
                 clearErrorLater { [shown = errorMessage] in if errorMessage == shown { errorMessage = nil } }
             }
@@ -108,8 +106,7 @@ struct ReconnectDisplaysSection: View {
         guard !busyUUIDs.contains(record.uuid) else { return }
         busyUUIDs.insert(record.uuid)
         Task { @MainActor in
-            _ = await InputSwitchService.shared.reconnect(uuid: record.uuid)
-            displayManager.refreshDisplays()
+            await displayManager.reconnect(uuid: record.uuid)
             busyUUIDs.remove(record.uuid)
         }
     }
@@ -236,9 +233,9 @@ struct DisconnectedSwitchRow: View {
         busy = true
         errors.clear(record.uuid)
         Task { @MainActor in
-            let result = await InputSwitchService.shared.reconnect(uuid: record.uuid)
-            displayManager.refreshDisplays()
-            if case .failure(let err) = result { errors.show(err.description, for: record.uuid) }
+            if case .failure(let err) = await displayManager.reconnect(uuid: record.uuid) {
+                errors.show(err.description, for: record.uuid)
+            }
             busy = false
         }
     }

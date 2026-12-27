@@ -663,9 +663,7 @@ private struct AdvancedDisplayPage: View {
     private func disconnect() {
         busy = true
         Task { @MainActor in
-            let result = await PhysicalDisplayToggleService.shared.disconnect(display)
-            displayManager.refreshDisplays()
-            if case .failure(let err) = result { showError(err.description) }
+            if case .failure(let err) = await displayManager.disconnect(display) { showError(err.description) }
             busy = false
         }
     }
@@ -744,9 +742,8 @@ private struct AdvancedInputPicker: View {
         }
         pending = true
         Task { @MainActor in
-            let result = await service.switchInput(display, to: value)
+            let result = await displayManager.switchInput(display, to: value)
             pending = false
-            displayManager.refreshDisplays()
             if case .failure(let error) = result {
                 message = error.description
                 clearErrorLater { [shown = message] in if message == shown { message = nil } }

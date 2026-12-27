@@ -338,13 +338,23 @@ class DisplayManager: ObservableObject {
         }
     }
 
-    /// Returns false if unsupported or refused (e.g. it would leave no active display).
+    // The user's connection changes. The list is read again after each, done or refused.
+
     @discardableResult
-    func disconnectDisplay(_ display: DisplayInfo) async -> Bool {
-        let result = await PhysicalDisplayToggleService.shared.disconnect(display)
-        refreshDisplays()
-        if case .success = result { return true }
-        return false
+    func disconnect(_ display: DisplayInfo) async -> Result<Void, PhysicalDisplayToggleService.ToggleError> {
+        defer { refreshDisplays() }
+        return await PhysicalDisplayToggleService.shared.disconnect(display)
+    }
+
+    @discardableResult
+    func reconnect(uuid: String) async -> Result<Void, PhysicalDisplayToggleService.ToggleError> {
+        defer { refreshDisplays() }
+        return await InputSwitchService.shared.reconnect(uuid: uuid)
+    }
+
+    func switchInput(_ display: DisplayInfo, to value: UInt16) async -> Result<Bool, InputSwitchService.SwitchError> {
+        defer { refreshDisplays() }
+        return await InputSwitchService.shared.switchInput(display, to: value)
     }
 
     /// Turns one display (#258). Width and height swap, so the mode list is read again; the full refresh
@@ -358,14 +368,6 @@ class DisplayManager: ObservableObject {
         refreshDisplays()
         return ok
     }
-
-    func setAsMainDisplay(_ display: DisplayInfo) {
-        Task { @MainActor in
-            let ok = await ArrangementService.shared.setAsMainDisplay(display.displayID, among: self.displays)
-            if ok { self.refreshDisplays() }
-        }
-    }
-
 }
 
 /// The display list, for the services that have no manager of their own.

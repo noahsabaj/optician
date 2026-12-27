@@ -362,9 +362,7 @@ final class CrispControlServer {
             throw Refusal("unknown input '\(input)'; use a name such as hdmi1 or a number such as 17 or 0x11")
         }
         let before = Self.listed(display)
-        let result = await InputSwitchService.shared.switchInput(display, to: value)
-        displayManager.refreshDisplays()
-        switch result {
+        switch await displayManager.switchInput(display, to: value) {
         case .failure(let error): throw Refusal(error.description)
         case .success(let disconnected): return .init(display: before.settled(connected: !disconnected))
         }
@@ -430,13 +428,12 @@ final class CrispControlServer {
     private func apply(_ change: CrispControlConnectionChange) async throws(Refusal) {
         let outcome: Result<Void, PhysicalDisplayToggleService.ToggleError>
         if change.connect {
-            outcome = await InputSwitchService.shared.reconnect(uuid: change.uuid)
+            outcome = await displayManager.reconnect(uuid: change.uuid)
         } else if let display = displayManager.displays.withUUID(change.uuid) {
-            outcome = await PhysicalDisplayToggleService.shared.disconnect(display)
+            outcome = await displayManager.disconnect(display)
         } else {
             throw Refusal("display not found")
         }
-        displayManager.refreshDisplays()
         if case let .failure(error) = outcome { throw Refusal(error.description) }
     }
 

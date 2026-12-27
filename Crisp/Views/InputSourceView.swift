@@ -102,9 +102,8 @@ struct InputBodyBlock: View {
         }
         pending = value
         Task { @MainActor in
-            let result = await service.switchInput(display, to: value)
+            let result = await displayManager.switchInput(display, to: value)
             pending = nil
-            displayManager.refreshDisplays()
             if case .failure(let error) = result { show(error.description) }
         }
     }

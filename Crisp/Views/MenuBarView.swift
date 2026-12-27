@@ -532,9 +532,9 @@ struct DisplayRowView: View {
         busy = true
         errors.clear(display.displayUUID)
         Task { @MainActor in
-            let result = await toggleService.disconnect(display)
-            displayManager.refreshDisplays()
-            if case .failure(let err) = result { errors.show(err.description, for: display.displayUUID) }
+            if case .failure(let err) = await displayManager.disconnect(display) {
+                errors.show(err.description, for: display.displayUUID)
+            }
             busy = false
         }
     }
