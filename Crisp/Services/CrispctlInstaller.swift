@@ -27,11 +27,9 @@ enum CrispctlInstaller {
         let fm = FileManager.default
         if (try? fm.destinationOfSymbolicLink(atPath: linkPath)) != nil { try? fm.removeItem(atPath: linkPath) }
         if (try? fm.createSymbolicLink(atPath: linkPath, withDestinationPath: bundledPath)) != nil { return }
-        // Single-quoted for the shell, then escaped for the AppleScript literal.
+        // Single-quoted for the shell.
         let shellPath = bundledPath.replacingOccurrences(of: "'", with: "'\\''")
         let command = "mkdir -p /usr/local/bin && ln -sfn '\(shellPath)' \(linkPath)"
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
         if let error = await HiDPIService.shared.executePrivilegedCommand(command) {
             log.error("crispctl install failed: \(error, privacy: .public)")
         }
