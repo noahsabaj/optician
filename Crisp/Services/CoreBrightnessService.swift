@@ -27,16 +27,10 @@ final class CoreBrightnessService: ObservableObject {
     private var trueToneClient: NSObject?
 
     private init() {
-        guard dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil else { return }
-        if let cls = NSClassFromString("CBBlueLightClient") as? NSObject.Type {
-            blueLightClient = cls.init()
-            nightShiftAvailable = true
-        }
-        if let cls = NSClassFromString("CBTrueToneClient") as? NSObject.Type {
-            let client = cls.init()
-            trueToneClient = client
-            trueToneAvailable = Self.isTrueToneAvailable(client)
-        }
+        blueLightClient = privateClass(PrivateFramework.coreBrightness, "CBBlueLightClient")?.init()
+        trueToneClient = privateClass(PrivateFramework.coreBrightness, "CBTrueToneClient")?.init()
+        nightShiftAvailable = blueLightClient != nil
+        trueToneAvailable = trueToneClient.map(Self.isTrueToneAvailable) ?? false
         refresh()
         observeSystemChanges()
     }
@@ -44,11 +38,8 @@ final class CoreBrightnessService: ObservableObject {
     /// Event-driven, never polled: dark mode through a distributed notification, Night Shift and True Tone
     /// through a CoreBrightness status callback; both call refresh().
     private func observeSystemChanges() {
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        DistributedNotificationCenter.default().onMain(Notification.Name("AppleInterfaceThemeChangedNotification")) { [weak self] in
+            self?.refresh()
         }
         // Each client calls this on any status change. responds(to:) guards a client without the selector.
         let onChange: @convention(block) () -> Void = { [weak self] in
@@ -85,15 +76,16 @@ final class CoreBrightnessService: ObservableObject {
             if let c = ttBox.value {
                 // Re-checked every refresh: availability flips with the lid, and init may have run lid-closed.
                 ttAvailable = Self.isTrueToneAvailable(c)
-                if ttAvailable { trueTone = Self.boolCall(c, "enabled") }
+                if ttAvailable { trueTone = c.privateBool("enabled") }
             }
             let dark = _SLSGetAppearanceTheme?()
             DispatchQueue.main.async {
-                if let nightShift { self.nightShiftEnabled = nightShift }
+                // Only what changed, since each assignment redraws the row.
+                if let nightShift, self.nightShiftEnabled != nightShift { self.nightShiftEnabled = nightShift }
                 if self.trueToneAvailable != ttAvailable { self.trueToneAvailable = ttAvailable }
-                if let trueTone { self.trueToneEnabled = trueTone }
+                if let trueTone, self.trueToneEnabled != trueTone { self.trueToneEnabled = trueTone }
                 // Do not clobber an optimistic toggle while the theme change may be in flight (docs/brightness-notes.md).
-                if let dark, Date().timeIntervalSince(self.lastDarkModeSetAt) > 3.0 {
+                if let dark, self.darkModeEnabled != dark, Date().timeIntervalSince(self.lastDarkModeSetAt) > 3.0 {
                     self.darkModeEnabled = dark
                 }
             }
@@ -127,14 +119,14 @@ final class CoreBrightnessService: ObservableObject {
 
     func setNightShift(_ on: Bool) {
         guard let c = blueLightClient else { return }
-        Self.setBoolCall(c, "setEnabled:", on)
+        c.setPrivateBool("setEnabled:", on)
         nightShiftEnabled = on
         PresetService.shared.noteNightShiftChange()
     }
 
     func setTrueTone(_ on: Bool) {
         guard let c = trueToneClient else { return }
-        Self.setBoolCall(c, "setEnabled:", on)
+        c.setPrivateBool("setEnabled:", on)
         trueToneEnabled = on
     }
 
@@ -143,33 +135,17 @@ final class CoreBrightnessService: ObservableObject {
     @discardableResult
     func reassertTrueTone() -> Bool {
         guard let c = trueToneClient, Self.isTrueToneAvailable(c),
-              Self.boolCall(c, "enabled") else { return false }
-        Self.setBoolCall(c, "setEnabled:", false)
+              c.privateBool("enabled") else { return false }
+        c.setPrivateBool("setEnabled:", false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            Self.setBoolCall(c, "setEnabled:", true)
+            c.setPrivateBool("setEnabled:", true)
             self.trueToneEnabled = true
         }
         return true
     }
 
-    // MARK: - ObjC runtime call helpers
-
     private nonisolated static func isTrueToneAvailable(_ client: NSObject) -> Bool {
-        boolCall(client, "supported") && boolCall(client, "available")
-    }
-
-    private nonisolated static func boolCall(_ obj: NSObject, _ name: String) -> Bool {
-        let sel = NSSelectorFromString(name)
-        guard obj.responds(to: sel) else { return false }
-        typealias Fn = @convention(c) (NSObject, Selector) -> Bool
-        return unsafeBitCast(obj.method(for: sel), to: Fn.self)(obj, sel)
-    }
-
-    private nonisolated static func setBoolCall(_ obj: NSObject, _ name: String, _ v: Bool) {
-        let sel = NSSelectorFromString(name)
-        guard obj.responds(to: sel) else { return }
-        typealias Fn = @convention(c) (NSObject, Selector, Bool) -> Void
-        unsafeBitCast(obj.method(for: sel), to: Fn.self)(obj, sel, v)
+        client.privateBool("supported") && client.privateBool("available")
     }
 }
 

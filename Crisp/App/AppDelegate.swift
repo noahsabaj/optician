@@ -203,7 +203,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard isPanelShown, let p = panel, p.alphaValue > 0 else { return }
         if let last = BrightnessService.shared.lastManualAdjustDate,
            Date().timeIntervalSince(last) < 3 { return }
-        CoreBrightnessService.shared.refresh()
         let autoBrightnessOn = AutoBrightnessService.shared.isEnabled
         for display in visibleDisplays() {
             // Skip any display something else is actively driving (#12 follow-up).
