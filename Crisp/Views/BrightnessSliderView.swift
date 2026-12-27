@@ -119,7 +119,7 @@ struct BrightnessSliderView: View {
             HStack(spacing: 8) {
                 BrightnessStepButton(systemName: "sun.min.fill") { step(-brightnessStep) }
 
-                Slider(value: $localBrightness, in: 0...max(100.0, display.maxBrightness)) { editing in
+                Slider(value: $localBrightness, in: 0...display.maxBrightness) { editing in
                     if editing {
                         isDragging = true
                         dragConfirmed = false
@@ -293,48 +293,28 @@ struct CombinedBrightnessView: View {
     @State private var dragConfirmed: Bool = false
     @State private var deferredFirstChange: Bool = false
     @State private var clickGliding: Bool = false
-    @State private var routeChanges = 0
-
-    private var referenceMaxNits: Double? {
-        let states = displays.map {
-            BrightnessService.shared.combinedDisplayState(
-                for: $0, matchByLuminance: settings.matchBrightnessByLuminance
-            )
-        }
-        return CombinedBrightnessMath.referenceMaxNits(
-            for: states, matchByLuminance: settings.matchBrightnessByLuminance
-        )
-    }
 
     private var averageBrightness: Double {
-        BrightnessService.shared.combinedControlValue(
-            for: displays, matchByLuminance: settings.matchBrightnessByLuminance
-        )
+        BrightnessService.shared.combinedControlValue(for: displays)
     }
 
-    private func setSmooth(_ combined: Double, for display: DisplayInfo) {
-        BrightnessService.shared.applyCombinedSmooth(
-            combined,
-            to: display,
-            referenceMaxNits: referenceMaxNits,
-            matchByLuminance: settings.matchBrightnessByLuminance,
-            builtinAdjustment: settings.combinedBuiltinBrightnessFactor
-        )
+    private func applySmooth(_ combined: Double, to targets: [DisplayInfo]) {
+        let nits = BrightnessService.shared.combinedReferenceNits(for: displays)
+        for display in targets {
+            BrightnessService.shared.applyCombinedSmooth(combined, to: display, referenceMaxNits: nits)
+        }
     }
 
-    private func setImmediate(_ combined: Double, for display: DisplayInfo) async {
-        await BrightnessService.shared.applyCombinedImmediate(
-            combined,
-            to: display,
-            referenceMaxNits: referenceMaxNits,
-            matchByLuminance: settings.matchBrightnessByLuminance,
-            builtinAdjustment: settings.combinedBuiltinBrightnessFactor
-        )
+    /// One display after the other: the built-in's level is read back before the next one is set.
+    private func applyNow(_ combined: Double) async {
+        let nits = BrightnessService.shared.combinedReferenceNits(for: displays)
+        for display in displays {
+            await BrightnessService.shared.applyCombinedImmediate(combined, to: display, referenceMaxNits: nits)
+        }
     }
 
     var body: some View {
-        _ = routeChanges
-        return VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 BrightnessStepButton(systemName: "sun.min.fill") { stepAll(-10.0) }
 
@@ -349,19 +329,13 @@ struct CombinedBrightnessView: View {
                             // Same click-glide as the per-display slider; hold the handle until the fades
                             // land.
                             clickGliding = true
-                            for display in displays {
-                                setSmooth(combinedBrightness, for: display)
-                            }
+                            applySmooth(combinedBrightness, to: displays)
                             Task { @MainActor in
                                 try? await Task.sleep(nanoseconds: 600_000_000)  // fallback release
                                 clickGliding = false
                             }
                         } else {
-                            Task { @MainActor in
-                                for display in displays {
-                                    await setImmediate(combinedBrightness, for: display)
-                                }
-                            }
+                            Task { await applyNow(combinedBrightness) }
                         }
                     }
                 }
@@ -375,11 +349,7 @@ struct CombinedBrightnessView: View {
                         if !deferredFirstChange { deferredFirstChange = true; return }
                         dragConfirmed = true
                     }
-                    Task { @MainActor in
-                        for display in displays {
-                            await setImmediate(newValue, for: display)
-                        }
-                    }
+                    Task { await applyNow(newValue) }
                 }
 
                 BrightnessStepButton(systemName: "sun.max.fill") { stepAll(10.0) }
@@ -405,9 +375,7 @@ struct CombinedBrightnessView: View {
         .onChange(of: settings.combinedBuiltinBrightnessFactor) { _, _ in
             guard !isDragging else { return }
             combinedBrightness = averageBrightness
-            for display in displays where display.isBuiltin {
-                setSmooth(combinedBrightness, for: display)
-            }
+            applySmooth(combinedBrightness, to: displays.filter(\.isBuiltin))
         }
         .onAppear {
             combinedBrightness = averageBrightness
@@ -415,18 +383,14 @@ struct CombinedBrightnessView: View {
         .onReceive(NotificationCenter.default.publisher(for: BrightnessService.routeChanged)) { _ in
             // A fallback latch, HDR, or a Brightness Control click changes the readback curve without moving
             // any brightness, so the probe sync would keep the old handle position.
-            routeChanges += 1
-            guard !isDragging else { return }
-            combinedBrightness = averageBrightness
+            if !isDragging { combinedBrightness = averageBrightness }
         }
     }
 
     private func stepAll(_ delta: Double) {
         let target = max(0, min(100, combinedBrightness + delta))
         // Handle follows the displays via BrightnessProbe rather than running its own ramp.
-        for display in displays {
-            setSmooth(target, for: display)
-        }
+        applySmooth(target, to: displays)
     }
 }
 

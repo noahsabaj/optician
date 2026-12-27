@@ -593,11 +593,7 @@ final class BrightnessKeyService: @unchecked Sendable {
         let matchByLuminance = SettingsService.shared.matchBrightnessByLuminance
         // In-flight targets, so a mid-fade handoff at the top of the scale does not bounce externals back.
         let states = displays.map {
-            service.combinedDisplayState(
-                for: $0,
-                matchByLuminance: matchByLuminance,
-                brightness: service.inFlightTarget(for: $0.displayID)
-            )
+            service.combinedDisplayState(for: $0, brightness: service.inFlightTarget(for: $0.displayID))
         }
         let refNits = CombinedBrightnessMath.referenceMaxNits(for: states, matchByLuminance: matchByLuminance)
         let ids = displays.map(\.displayID)
@@ -611,8 +607,6 @@ final class BrightnessKeyService: @unchecked Sendable {
         } else {
             from = CombinedBrightnessMath.groupControlValue(for: states, matchByLuminance: matchByLuminance)
         }
-        let levels = states.map(\.brightness)
-        let maxLevels = displays.map { max(100.0, $0.maxBrightness) }
         let builtinAdjustment = SettingsService.shared.combinedBuiltinBrightnessFactor
         let ceilings: [Double] = zip(displays, states).map { display, state in
             switch CombinedBrightnessMath.groupTarget(
@@ -639,8 +633,8 @@ final class BrightnessKeyService: @unchecked Sendable {
             }
         }
         let mode = CombinedBrightnessMath.multiDisplayKeyMode(
-            levels: levels,
-            maxLevels: maxLevels,
+            levels: states.map(\.brightness),
+            maxLevels: states.map(\.maxBrightness),
             combinedCeilings: ceilings,
             groupValue: from,
             up: up,
@@ -660,13 +654,8 @@ final class BrightnessKeyService: @unchecked Sendable {
 
         for display in displays {
             let displayID = display.displayID
-            let displayMax = max(100.0, display.maxBrightness)
-            let hudLevel = service.applyCombinedSmooth(
-                target,
-                to: display,
-                referenceMaxNits: refNits,
-                matchByLuminance: matchByLuminance
-            ) { settled in
+            let displayMax = display.maxBrightness
+            let hudLevel = service.applyCombinedSmooth(target, to: display, referenceMaxNits: refNits) { settled in
                 guard #available(macOS 26.0, *),
                       let liveScreen = NSScreen.screen(for: displayID) else { return }
                 BrightnessHUDService.shared.show(brightness: settled / displayMax * 100.0, on: liveScreen)
