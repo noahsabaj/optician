@@ -7,7 +7,7 @@ import SwiftUI
 
 struct BrightnessControlPicker: View {
     @ObservedObject var display: DisplayInfo
-    @ObservedObject private var abilities = DisplayAbilities.shared
+    @ObservedObject private var facts = DisplayFacts.shared
 
     var body: some View {
         let row = BrightnessService.shared.brightnessControlRow(for: display)

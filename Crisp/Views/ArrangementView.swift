@@ -6,6 +6,7 @@ import ImageIO
 /// Display" is in MainDisplayView).
 struct ArrangementView: View {
     @EnvironmentObject var displayManager: DisplayManager
+    @ObservedObject private var facts = DisplayFacts.shared
     @State private var draggedID: CGDirectDisplayID?
     @State private var dragOffset: CGSize = .zero
     /// Center guide of the current drag, in screen coordinates (#259).

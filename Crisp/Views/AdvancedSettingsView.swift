@@ -432,7 +432,7 @@ private struct AdvancedDisplayPage: View {
     /// Bumped on every display reconfiguration (an HDR flip fires one): macOS offers "Automatically adjust
     /// brightness" on an HDR external only while HDR is on.
     @State private var screenChanges = 0
-    @ObservedObject private var abilities = DisplayAbilities.shared
+    @ObservedObject private var facts = DisplayFacts.shared
 
     init(display: DisplayInfo, displayManager: DisplayManager) {
         self.display = display
@@ -595,7 +595,7 @@ private struct AdvancedInputPicker: View {
     @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @ObservedObject private var service = InputSwitchService.shared
-    @ObservedObject private var abilities = DisplayAbilities.shared
+    @ObservedObject private var facts = DisplayFacts.shared
     @StateObject private var choice = InputChoice()
 
     private var uuid: String { display.displayUUID }

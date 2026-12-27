@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 private let _SLSGetAppearanceTheme = privateSymbol(PrivateFramework.skyLight, "SLSGetAppearanceThemeLegacy",
@@ -25,6 +26,7 @@ final class CoreBrightnessService: ObservableObject {
 
     private var blueLightClient: NSObject?
     private var trueToneClient: NSObject?
+    private var screenChanges: AnyCancellable?
 
     private init() {
         blueLightClient = privateClass(PrivateFramework.coreBrightness, "CBBlueLightClient")?.init()
@@ -36,8 +38,10 @@ final class CoreBrightnessService: ObservableObject {
     }
 
     /// Event-driven, never polled: dark mode through a distributed notification, Night Shift and True Tone
-    /// through a CoreBrightness status callback; both call refresh().
+    /// through a CoreBrightness status callback, and changed screens, since the lid decides whether True Tone is
+    /// available. All call refresh().
     private func observeSystemChanges() {
+        screenChanges = screensSettled.sink { [weak self] _ in self?.refresh() }
         DistributedNotificationCenter.default().onMain(.systemThemeChanged) { [weak self] in
             self?.refresh()
         }
@@ -97,6 +101,11 @@ final class CoreBrightnessService: ObservableObject {
     func setDarkMode(_ on: Bool) {
         darkModeEnabled = on
         lastDarkModeSetAt = Date()
+        // Once refresh() takes the answer again: the change may not have come, or was undone meanwhile.
+        Task {
+            try? await Task.sleep(for: .seconds(3.2))
+            refresh()
+        }
         // Crossfades through AppKit's private NSGlobalPreferenceTransition, as System Settings does. Acquiring it
         // BLOCKS in the window server: off main (docs/brightness-notes.md, CoreBrightness).
         Task.detached(priority: .userInitiated) {

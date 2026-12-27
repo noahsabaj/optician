@@ -22,7 +22,7 @@ The system .secondary color measures roughly 3.9:1 contrast on the light popover
 
 Brightness, its ceiling and volume publish at up to 125 Hz during a fade or a drag, and SwiftUI redraws every view that observes the object they are on. They are on `DisplayInfo.levels`, which only the sliders observe. Measured 2026-12-26 with one monitor and every section of the menu opened once, one step of a fade took 77 million CPU instructions with the levels on `DisplayInfo` itself and 13 million apart from it, the menu closed in both cases; with the Displays page of Advanced Settings open, 146 and 29 million.
 
-What a view shows about DDC, inputs, HDR and Extra Brightness is asked from services that publish nothing, and the next brightness step used to refresh it by accident. Those views observe `DisplayAbilities`, which tells them when to ask again.
+What a view shows about DDC, inputs, HDR, Extra Brightness, rotation and volume, and where the displays are, is asked from services and from macOS, which publish nothing. The next brightness step, or the publish at each panel open, used to refresh it by accident. Those views observe `DisplayFacts`, which tells them when to ask again.
 
 `DisplayModeController` relays only `currentDisplayMode` and `availableModes`: its cached lists follow those two, and each relay redraws six hosting views, some with a list of about 100 modes.
 

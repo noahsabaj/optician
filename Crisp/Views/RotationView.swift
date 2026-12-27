@@ -43,6 +43,7 @@ final class RotationController: ObservableObject {
 
 struct RotationHeadBlock: View {
     @ObservedObject var controller: RotationController
+    @ObservedObject private var facts = DisplayFacts.shared
     let state: PanelSectionState
 
     var body: some View {
@@ -58,6 +59,7 @@ struct RotationHeadBlock: View {
 
 struct RotationListBlock: View {
     @ObservedObject var controller: RotationController
+    @ObservedObject private var facts = DisplayFacts.shared
 
     var body: some View {
         if controller.isAvailable {

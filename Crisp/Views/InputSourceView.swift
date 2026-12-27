@@ -57,7 +57,7 @@ struct InputHeadBlock: View {
     @ObservedObject var display: DisplayInfo
     let state: PanelSectionState
     @ObservedObject private var service = InputSwitchService.shared
-    @ObservedObject private var abilities = DisplayAbilities.shared
+    @ObservedObject private var facts = DisplayFacts.shared
 
     var body: some View {
         Group {
@@ -79,7 +79,7 @@ struct InputBodyBlock: View {
     @ObservedObject var state: PanelSectionState
     @EnvironmentObject var displayManager: DisplayManager
     @ObservedObject private var service = InputSwitchService.shared
-    @ObservedObject private var abilities = DisplayAbilities.shared
+    @ObservedObject private var facts = DisplayFacts.shared
     @StateObject private var choice = InputChoice()
 
     private var uuid: String { display.displayUUID }

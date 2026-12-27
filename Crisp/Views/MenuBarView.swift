@@ -183,17 +183,17 @@ extension View {
     }
 }
 
-/// One for all views: made in a body, a redraw can replace it and lose the event it was holding.
-@MainActor private let screensSettled =
+/// One for everything that listens: made in a view's body, a redraw can replace it and lose the event it was holding.
+@MainActor let screensSettled =
     NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
         .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
         .share()
 
-/// Observed by the views that show what a display can do (DDC, inputs, HDR, Extra Brightness): the services answer
-/// that when asked and publish nothing. Draws them again when the answer can have changed.
+/// Observed by the views that show what nothing publishes: what a display can do (DDC, inputs, HDR, Extra Brightness,
+/// rotation, volume) and where it is. Draws them again when that can have changed.
 @MainActor
-final class DisplayAbilities: ObservableObject {
-    static let shared = DisplayAbilities()
+final class DisplayFacts: ObservableObject {
+    static let shared = DisplayFacts()
     private var changes: AnyCancellable?
 
     private init() {
@@ -444,6 +444,7 @@ struct SettingsView: View {
     // System Settings.
     @State private var keyAccess = BrightnessKeyService.shared.access
     @EnvironmentObject var displayManager: DisplayManager
+    @ObservedObject private var facts = DisplayFacts.shared
     let openAdvancedSettings: () -> Void
 
     private var physicalDisplays: [DisplayInfo] {

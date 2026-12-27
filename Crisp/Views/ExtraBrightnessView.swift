@@ -5,7 +5,7 @@ import AppKit
 /// (built-in XDR, HDR externals). On an external in SDR, enabling also switches it to HDR.
 struct ExtraBrightnessView: View {
     @ObservedObject var display: DisplayInfo
-    @ObservedObject private var abilities = DisplayAbilities.shared
+    @ObservedObject private var facts = DisplayFacts.shared
     @State private var isOn: Bool = false
 
     var body: some View {
