@@ -1,6 +1,5 @@
 import AppKit
 import CoreGraphics
-import ColorSync
 import IOKit
 import os.log
 
@@ -148,42 +147,24 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// True if disconnecting `display` now would leave no *viewable* screen. Virtual displays
     /// don't count: a headless virtual left alone still blacks out the physical machine.
     func wouldLeaveNoActiveDisplay(_ displayID: CGDirectDisplayID) -> Bool {
-        CGDisplayIsActive(displayID) != 0 && physicalActiveDisplayCount() <= 1
+        CGDisplayIsActive(displayID) != 0 && viewableActiveDisplays().count <= 1
     }
 
-    /// All display IDs known to the window server, INCLUDING ones disabled via
-    /// `SLSConfigureDisplayEnabled` (which `CGGetOnlineDisplayList` omits).
-    private func allDisplaysIncludingDisabled() -> [CGDirectDisplayID] {
-        var count: UInt32 = 0
-        guard SLSGetDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard SLSGetDisplayList(count, &ids, &count) == .success else { return [] }
-        return Array(ids.prefix(Int(count)))
-    }
-
-    /// Active physical (non-virtual) screens. Used by the Disconnect row and the launch
-    /// re-apply; the blackout rescue uses phantomAwareActiveDisplayCount instead.
-    private func physicalActiveDisplayCount() -> Int {
-        viewableActiveDisplays().count
-    }
-
+    /// Active physical (non-virtual) screens. The Disconnect row and the launch re-apply count
+    /// these; the blackout rescue uses phantomAwareActiveDisplayCount instead.
     private func viewableActiveDisplays() -> [CGDirectDisplayID] {
         ScreenCount.viewable(activeEntries()).map(\.id)
     }
 
     private func activeEntries() -> [ScreenCount.Entry] {
-        var count: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
         let virtual = VirtualDisplayService.shared
-        return ids.prefix(Int(count)).map { id in
-            ScreenCount.Entry(id: id, isCrispVirtual: virtual.isVirtualDisplay(id), isBuiltin: CGDisplayIsBuiltin(id) == 1,
+        return CGHelpers.activeDisplays().map { id in
+            ScreenCount.Entry(id: id, isCrispVirtual: virtual.isVirtualDisplay(id), isBuiltin: CGHelpers.isBuiltin(id),
                               vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id))
         }
     }
 
-    /// physicalActiveDisplayCount with the #112 phantoms (stale post-wake externals) filtered
+    /// How many of viewableActiveDisplays, with the #112 phantoms (stale post-wake externals) filtered
     /// by port presence. Read only by restoreIfNoActiveDisplay: a wrong answer here can only
     /// make the rescue fire, never hide a row or refuse a remembered disconnect.
     /// See docs/display-notes.md (phantomAwareActiveDisplayCount).
@@ -217,12 +198,9 @@ final class PhysicalDisplayToggleService: ObservableObject {
         return ScreenCount.portCap(nodes)
     }
 
+    /// For lists of displays: one without a UUID still gets a name of its own.
     private func uuid(for displayID: CGDirectDisplayID) -> String {
-        if let cf = CGDisplayCreateUUIDFromDisplayID(displayID),
-           let s = CFUUIDCreateString(nil, cf.takeRetainedValue()) {
-            return s as String
-        }
-        return "id-\(displayID)"
+        CGHelpers.uuidString(for: displayID) ?? "id-\(displayID)"
     }
 
     // MARK: - Disconnect / Reconnect
@@ -238,7 +216,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     private func performDisconnect(_ display: DisplayInfo, returnInput: UInt16?, fromPreset: Bool) async -> Result<Void, ToggleError> {
         guard isSupported else { return .failure(.unsupportedPlatform) }
         // The ID can be reassigned while the call waited its turn.
-        let displayID = onlineDisplayIDs().first { uuid(for: $0) == display.displayUUID } ?? display.displayID
+        let displayID = CGHelpers.onlineDisplay(uuid: display.displayUUID) ?? display.displayID
         if wouldLeaveNoActiveDisplay(displayID) {
             Self.log.notice("disconnect refused: \(display.displayUUID, privacy: .public) id \(displayID, privacy: .public) is the last active display")
             return .failure(.wouldLeaveNoActiveDisplay)
@@ -300,7 +278,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// they can be restored after WindowServer re-applies its per-arrangement state (issue
     /// #108). See docs/display-notes.md (restoreStates).
     private func currentStates(excluding displayIDs: Set<CGDirectDisplayID> = []) -> [DisplayState] {
-        onlineDisplayIDs().filter { !displayIDs.contains($0) }.compactMap { id in
+        CGHelpers.onlineDisplays().filter { !displayIDs.contains($0) }.compactMap { id in
             CGDisplayCopyDisplayMode(id).map {
                 DisplayState(id: id, mode: $0, rotation: CGDisplayRotation(id), hdr: liveHDR(id))
             }
@@ -324,7 +302,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         // A mirror target's mode is driven by its source (see ResolutionService).
         let moved = {
             states.filter { state in
-                guard self.onlineDisplayIDs().contains(state.id),
+                guard CGHelpers.onlineDisplays().contains(state.id),
                       !MirroredModeService.shared.isActive(for: state.id) else { return false }
                 if let current = CGDisplayCopyDisplayMode(state.id),
                    current.ioDisplayModeID != state.mode.ioDisplayModeID { return true }
@@ -376,8 +354,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         guard let record = disconnected.first(where: { $0.uuid == uuid }) else {
             return .failure(.displayNotFound)
         }
-        // The CGDirectDisplayID can be reassigned; re-resolve by UUID against the full list.
-        let targetID = resolveCurrentID(for: record) ?? record.displayID
+        let targetID = currentID(of: record)
         Self.log.notice("reconnect requested: \(uuid, privacy: .public) id \(targetID, privacy: .public)")
         reconnectInFlight.insert(uuid)
         defer { reconnectInFlight.remove(uuid) }
@@ -405,11 +382,14 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// Prefers the flag captured at disconnect time: in the all-black state, SLSGetDisplayList
     /// has collapsed to a placeholder and CGDisplayIsBuiltin answers garbage for stale IDs.
     private func wasBuiltin(_ record: DisconnectedDisplay, id: CGDirectDisplayID) -> Bool {
-        record.isBuiltin ?? (CGDisplayIsBuiltin(id) == 1)
+        record.isBuiltin ?? CGHelpers.isBuiltin(id)
     }
 
-    private func resolveCurrentID(for record: DisconnectedDisplay) -> CGDirectDisplayID? {
-        allDisplaysIncludingDisabled().first { uuid(for: $0) == record.uuid }
+    /// The CGDirectDisplayID can be reassigned, so it is looked up by UUID. A display that is off has
+    /// none, and with every screen off the list shrinks to a placeholder: then the last known ID, which
+    /// SLSConfigureDisplayEnabled still honors for attached hardware.
+    private func currentID(of record: DisconnectedDisplay) -> CGDirectDisplayID {
+        CGHelpers.knownDisplay(uuid: record.uuid) ?? record.displayID
     }
 
     /// Disables then re-enables a display's framebuffer to force macOS to re-read a freshly
@@ -457,7 +437,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         await ReconfigEvents.shared.next(for: startID, matching: .removeFlag, timeout: 0.9)
         var backOnline = false
         for _ in 0..<3 {
-            let targetID = allDisplaysIncludingDisabled().first { uuid(for: $0) == blinkUUID } ?? startID
+            let targetID = CGHelpers.knownDisplay(uuid: blinkUUID) ?? startID
             // Fired without awaiting: the result is untrustworthy either way (see
             // verifyBackOnline), and the commit can block ~10s after the display is actually
             // back. Enumeration is the only proof. See docs/display-notes.md (softReconnect).
@@ -483,7 +463,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         }
         removePendingSoftReconnect(blinkUUID)
         if let previousMode,
-           let backID = allDisplaysIncludingDisabled().first(where: { uuid(for: $0) == blinkUUID }) {
+           let backID = CGHelpers.knownDisplay(uuid: blinkUUID) {
             // Re-enumeration renumbers every mode ID, so the captured mode can't be re-applied
             // directly; re-find its equivalent by parameters. No match means it no longer
             // enumerates (e.g. smooth scaling was toggled off); macOS's fallback stands.
@@ -560,9 +540,9 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// display Crisp didn't disconnect on purpose, so a transient failure can't leave a screen
     /// stuck black. Leaves other apps' intentional disables alone.
     private func reenableUnintentionallyDisabled() async {
-        let onlineSet = onlineDisplayIDs()
+        let onlineSet = Set(CGHelpers.onlineDisplays())
         let intentionalUUIDs = Set(disconnected.map { $0.uuid })
-        for id in allDisplaysIncludingDisabled() where !onlineSet.contains(id) {
+        for id in CGHelpers.knownDisplays() where !onlineSet.contains(id) {
             let displayUUID = uuid(for: id)
             guard !intentionalUUIDs.contains(displayUUID) else { continue }
             // A display mid-blink is off on purpose; racing it here would fight its own retry loop.
@@ -571,23 +551,12 @@ final class PhysicalDisplayToggleService: ObservableObject {
         }
     }
 
-    /// Display IDs currently online. SLS-disabled displays are omitted here (see
-    /// allDisplaysIncludingDisabled), so "online" doubles as the enabled check.
-    private func onlineDisplayIDs() -> Set<CGDirectDisplayID> {
-        var count: UInt32 = 0
-        CGGetOnlineDisplayList(0, nil, &count)
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        CGGetOnlineDisplayList(count, &ids, &count)
-        return Set(ids.prefix(Int(count)))
-    }
-
-    /// True once the display is back in the online list. A successful setEnabled transaction
-    /// is NOT proof: around sleep transitions it reports success while still disabled
-    /// (verified live). Only enumeration counts.
+    /// True once the display is back in the online list, which omits SLS-disabled displays, so "online"
+    /// doubles as the enabled check. A successful setEnabled transaction is NOT proof: around sleep
+    /// transitions it reports success while still disabled (verified live). Only enumeration counts.
     private func verifyBackOnline(uuid displayUUID: String, timeout: TimeInterval = 1.0) async -> Bool {
         for _ in 0..<max(Int(timeout * 10), 1) {
-            if let id = allDisplaysIncludingDisabled().first(where: { uuid(for: $0) == displayUUID }),
-               onlineDisplayIDs().contains(id) { return true }
+            if CGHelpers.onlineDisplay(uuid: displayUUID) != nil { return true }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return false
@@ -597,7 +566,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// reports what was asked, not what took.
     private func verifyOffline(displayID: CGDirectDisplayID, timeout: TimeInterval) async -> Bool {
         for _ in 0..<max(Int(timeout * 10), 1) {
-            if !onlineDisplayIDs().contains(displayID) { return true }
+            if !CGHelpers.onlineDisplays().contains(displayID) { return true }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return false
@@ -638,7 +607,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         }
         guard applied, vd.displayID != kCGNullDirectDisplay else { return nil }
         for _ in 0..<20 {
-            if onlineDisplayIDs().contains(vd.displayID) { return vd }
+            if CGHelpers.onlineDisplays().contains(vd.displayID) { return vd }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return nil
@@ -652,7 +621,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// disconnected. See docs/display-notes.md (reconcile).
     func reconcile() {
         guard !disconnected.isEmpty else { return }
-        let onlineIDs = onlineDisplayIDs()
+        let onlineIDs = CGHelpers.onlineDisplays()
         let onlineUUIDs = Set(onlineIDs.map { uuid(for: $0) })
         let resurfaced = disconnected.filter { onlineUUIDs.contains($0.uuid) }
         guard !resurfaced.isEmpty else {
@@ -715,7 +684,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// One display's half of reconcile: put it back the way the user left it, or forget it.
     private func reapplyRemembered(_ recordUUID: String) async {
         guard !reconnectInFlight.contains(recordUUID) else { return }
-        guard let liveID = onlineDisplayIDs().first(where: { uuid(for: $0) == recordUUID })
+        guard let liveID = CGHelpers.onlineDisplay(uuid: recordUUID)
         else { return }  // gone again by itself; the record still stands for next time
         let refused = wouldLeaveNoActiveDisplay(liveID)
         Self.log.notice("remembered disconnect for \(recordUUID, privacy: .public) id \(liveID, privacy: .public): \(refused ? "refused, it is the last active display" : "re-applying", privacy: .public)")
@@ -740,7 +709,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
             }
         }
         guard let idx = disconnected.firstIndex(where: { $0.uuid == recordUUID }) else { return }
-        if stillOnline, !timedOut, onlineDisplayIDs().contains(liveID) {
+        if stillOnline, !timedOut, CGHelpers.onlineDisplays().contains(liveID) {
             // Still lit: forget the record, so the list never claims a display is disconnected
             // while the user is looking at it. Exception: after a timeout (not evidence the
             // change failed, see ToggleError.timedOut) the record stays for the next refresh to
@@ -779,12 +748,13 @@ final class PhysicalDisplayToggleService: ObservableObject {
         for markedUUID in pendingSoftReconnectUUIDs() {
             // Re-checked per iteration: a blink can start for this display while we're awaiting.
             guard !softReconnectInFlight.contains(markedUUID) else { continue }
-            guard let targetID = allDisplaysIncludingDisabled().first(where: { uuid(for: $0) == markedUUID }) else {
-                // Gone entirely: a physical replug brings it back on its own.
+            guard let targetID = CGHelpers.knownDisplay(uuid: markedUUID) else {
+                // Gone entirely: a physical replug brings it back on its own. Known gap: a display that
+                // is still off has no UUID, so it ends here too and stays off.
                 removePendingSoftReconnect(markedUUID)
                 continue
             }
-            if onlineDisplayIDs().contains(targetID) {
+            if CGHelpers.onlineDisplays().contains(targetID) {
                 // Recovered normally (or a previous sweep already brought it back).
                 removePendingSoftReconnect(markedUUID)
                 continue
@@ -802,7 +772,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
             }
             if !recovered { await reenableUnintentionallyDisabled() }
             // Cleared only if verifiably back; otherwise the marker stays for the next retry.
-            if recovered || onlineDisplayIDs().contains(targetID) {
+            if recovered || CGHelpers.onlineDisplays().contains(targetID) {
                 removePendingSoftReconnect(markedUUID)
             }
         }
@@ -886,12 +856,9 @@ final class PhysicalDisplayToggleService: ObservableObject {
             // Logged because every screen is black here: distinguishes a Crisp restore from
             // macOS re-probing on its own (#91).
             Self.log.notice("no active display, restoring from \(self.disconnected.count, privacy: .public) record(s) after 2 s and \(repolls, privacy: .public) re-poll(s)")
-            // Records that fail to re-resolve fall back to their last-known ID rather than
-            // being dropped: SLSConfigureDisplayEnabled still honors a stale ID for attached
-            // hardware in this state. Built-in tried first (flag from disconnect time; a live
-            // query is unreliable here).
+            // Built-in tried first (flag from disconnect time; a live query is unreliable here).
             let candidates = self.disconnected
-                .map { record in (record, self.resolveCurrentID(for: record) ?? record.displayID) }
+                .map { record in (record, self.currentID(of: record)) }
                 .sorted { self.wasBuiltin($0.0, id: $0.1) && !self.wasBuiltin($1.0, id: $1.1) }
             for (record, _) in candidates {
                 // macOS re-probes on its own and often wins the race; stop as soon as anything's back.
@@ -938,7 +905,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// handshake runs 2 to 4 s) and looks again before acting, so a dock that is still
     /// settling does not count.
     func reapplyParkedIfDocked() {
-        if standDownUntilUndock, !viewableActiveDisplays().contains(where: { CGDisplayIsBuiltin($0) != 1 }) {
+        if standDownUntilUndock, viewableActiveDisplays().allSatisfy(CGHelpers.isBuiltin) {
             standDownUntilUndock = false
         }
         guard isSupported, !parkedReapplyInFlight, let target = dockTarget(),
@@ -976,7 +943,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// count sees at least one display besides it: a #112 phantom at wake carries a real
     /// external's UUID and must not switch the built-in off.
     private func dockedExternal(builtinUUID: String, companions: Set<String>?) -> String? {
-        guard let builtinID = onlineDisplayIDs().first(where: { uuid(for: $0) == builtinUUID }),
+        guard let builtinID = CGHelpers.onlineDisplay(uuid: builtinUUID),
               CGDisplayIsActive(builtinID) != 0,
               phantomAwareActiveDisplayCount() >= 2 else { return nil }
         return viewableActiveDisplays().filter { $0 != builtinID }.map { uuid(for: $0) }
@@ -1118,7 +1085,7 @@ extension PhysicalDisplayToggleService {
         // Started while the screens sleep (an update or a relaunch at night), Crisp gets no
         // sleep notification and would rescue a display the user disconnected. Every online
         // display reports asleep then, so start as if the notification had come.
-        let online = onlineDisplayIDs()
+        let online = CGHelpers.onlineDisplays()
         screensAsleep = !online.isEmpty && online.allSatisfy { CGDisplayIsAsleep($0) != 0 }
         if screensAsleep { Self.log.notice("started with the screens asleep: the restore waits for the wake") }
     }
