@@ -314,9 +314,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 case .volume, .mute:
                     VolumeService.shared.setVolume(fraction * 100, for: display)
                 case .brightness, .eject:
-                    let target = fraction * display.maxBrightness
-                    display.brightness = target
-                    Task { await BrightnessService.shared.setBrightness(target, for: display) }
+                    BrightnessService.shared.setBrightness(fraction * display.maxBrightness, for: display)
                 }
             }
         }

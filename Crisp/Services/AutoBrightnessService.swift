@@ -41,9 +41,7 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
             savePrefs()
             // Re-aim externals at once on a toggle: off snaps them to the built-in, on re-pins offsets (no movement).
             if isEnabled && !isLoadingPrefs {
-                Task { @MainActor in
-                    await applyBrightness(builtin: readBuiltinBrightness(), force: true)
-                }
+                Task { applyBrightness(builtin: readBuiltinBrightness(), force: true) }
             }
         }
     }
@@ -67,10 +65,6 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
 
     private var pollingTask: Task<Void, Never>?
     private let pollingInterval: TimeInterval = 2.0
-    /// Live built-in pushes sync externals at once; the 2s poll stays as a fallback heartbeat.
-    private var builtinChangeObserver: NSObjectProtocol?
-    private var externalAdjustObserver: NSObjectProtocol?
-    private var builtinAdjustObserver: NSObjectProtocol?
 
     // MARK: - Builtin Brightness
 
@@ -94,63 +88,34 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
                 try? await Task.sleep(nanoseconds: UInt64(self.pollingInterval * 1_000_000_000))
             }
         }
-        builtinChangeObserver = NotificationCenter.default.addObserver(
-            forName: .crispBuiltinBrightnessDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                guard self.isEnabled else { return }
-                await self.applyBrightness(builtin: self.readBuiltinBrightness())
-            }
-        }
-        // Re-pin a display's offset on manual adjustment. Synchronous: the offset must land before any apply reads
-        // it (docs/brightness-notes.md).
-        externalAdjustObserver = NotificationCenter.default.addObserver(
-            forName: .crispExternalManualAdjust, object: nil, queue: nil
-        ) { [weak self] note in
-            guard let self,
-                  let id = note.userInfo?["displayID"] as? CGDirectDisplayID,
-                  let value = note.userInfo?["value"] as? Double else { return }
-            MainActor.assumeIsolated {
-                guard self.isEnabled else { return }
-                self.lastExternalManualAdjust = Date()
-                guard self.relativeMode else { return }
-                let builtinPct = (self.readBuiltinBrightness() ?? self.builtinBrightness) * 100.0
-                self.offsets[id] = value - builtinPct
-            }
-        }
-        // A manual built-in change is intent, not the ambient signal: re-pin so externals hold. Synchronous, so it
-        // lands before the built-in subscription's apply drags them.
-        builtinAdjustObserver = NotificationCenter.default.addObserver(
-            forName: .crispBuiltinManualAdjust, object: nil, queue: nil
-        ) { [weak self] _ in
-            guard let self else { return }
-            MainActor.assumeIsolated {
-                guard self.isEnabled, self.relativeMode else { return }
-                self.needsRebaseline = true
-            }
-        }
     }
 
     private func stopPolling() {
         pollingTask?.cancel()
         pollingTask = nil
-        if let obs = builtinChangeObserver {
-            NotificationCenter.default.removeObserver(obs)
-            builtinChangeObserver = nil
-        }
-        if let obs = externalAdjustObserver {
-            NotificationCenter.default.removeObserver(obs)
-            externalAdjustObserver = nil
-        }
-        if let obs = builtinAdjustObserver {
-            NotificationCenter.default.removeObserver(obs)
-            builtinAdjustObserver = nil
+    }
+
+    /// macOS moved the built-in (keys, ambient light), 0.0-1.0. Externals follow at once; the 2s poll stays as a
+    /// fallback heartbeat.
+    func builtinChanged(to level: Double) {
+        if isEnabled { applyBrightness(builtin: level) }
+    }
+
+    /// A change made in Crisp, told before it is written and never through a queue: the offset must be there before
+    /// any apply reads it (docs/brightness-notes.md).
+    func noteManualChange(of display: DisplayInfo, to value: Double) {
+        guard isEnabled else { return }
+        if display.isBuiltin {
+            // Intent, not the ambient signal: re-pin, so externals hold.
+            if relativeMode { needsRebaseline = true }
+        } else {
+            lastExternalManualAdjust = Date()
+            guard relativeMode else { return }
+            offsets[display.displayID] = value - (readBuiltinBrightness() ?? builtinBrightness) * 100.0
         }
     }
 
-    @MainActor
-    private func applyBrightness(builtin: Double?, force: Bool = false) async {
+    private func applyBrightness(builtin: Double?, force: Bool = false) {
         builtinBrightness = builtin ?? 0
         hasPolled = true
 

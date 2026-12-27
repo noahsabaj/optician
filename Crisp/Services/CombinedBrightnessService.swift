@@ -80,8 +80,7 @@ extension BrightnessService {
         case .builtinLinear(let linear):
             await setBuiltinLinearBrightness(linear, for: display)
         case .brightness(let value):
-            display.brightness = value
-            await setBrightness(value, for: display)
+            setBrightness(value, for: display)
         }
     }
 }

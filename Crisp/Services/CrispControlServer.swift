@@ -168,7 +168,7 @@ final class CrispControlServer {
             if change.brightness > 100, let maximum = displays.first(where: { $0.id == change.displayID })?.maxBrightness {
                 boostService.settleMaximumBrightness(maximum, for: display)
             }
-            await BrightnessService.shared.setBrightness(change.brightness, for: display)
+            BrightnessService.shared.setBrightness(change.brightness, for: display)
         }
         if let change = result.brightnessBoostChange {
             let display = try online(change.displayID)

@@ -138,10 +138,8 @@ struct BrightnessSliderView: View {
                                 updateDDCStatus()
                             }
                         } else {
-                            Task { @MainActor in
-                                await BrightnessService.shared.setBrightness(localBrightness, for: display)
-                                updateDDCStatus()
-                            }
+                            BrightnessService.shared.setBrightness(localBrightness, for: display)
+                            updateDDCStatus()
                         }
                     }
                 }
@@ -171,22 +169,12 @@ struct BrightnessSliderView: View {
                 .accessibilityValue("\(Int(localBrightness))%")
                 .onChange(of: localBrightness) { _, newValue in
                     guard isDragging else { return }
-                    if dragConfirmed {
-                        display.brightness = newValue
-                        Task { @MainActor in
-                            await BrightnessService.shared.setBrightness(newValue, for: display)
-                        }
-                    } else if !deferredFirstChange {
-                        // Defer the first change so a click can glide.
-                        deferredFirstChange = true
-                    } else {
-                        // Second change confirms a drag: go live.
+                    if !dragConfirmed {
+                        // Defer the first change so a click can glide; the second confirms a drag.
+                        if !deferredFirstChange { deferredFirstChange = true; return }
                         dragConfirmed = true
-                        display.brightness = newValue
-                        Task { @MainActor in
-                            await BrightnessService.shared.setBrightness(newValue, for: display)
-                        }
                     }
+                    BrightnessService.shared.setBrightness(newValue, for: display)
                 }
 
                 BrightnessStepButton(systemName: "sun.max.fill") { step(brightnessStep) }

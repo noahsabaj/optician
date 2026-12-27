@@ -78,7 +78,7 @@ Absolute mode actually derives DDC percent from estimated nits, not equal slider
 
 Timings: the built-in is polled every 2 s as a fallback heartbeat, backed by a live push the instant DisplayServices reports a change so externals don't trail the poll. An apply only fires when the built-in moved more than 2%, or is forced by a relative/absolute mode toggle. A manual external adjustment holds for 30 s in absolute mode before auto-sync can override it again; relative mode instead absorbs the adjustment into the offset immediately. Each external glides to its new target over 0.4 s, matched to the DDC write pacing floor; a longer duration tuned for an earlier 2s-only poll made externals visibly trail the built-in.
 
-Manual-adjustment notifications are posted synchronously (on the calling thread, not queued to main) so the offset or rebaseline flag lands before the next scheduled apply reads it; without that ordering, the 30 s absolute-mode cooldown was only masking the underlying race.
+A manual adjustment is told to `AutoBrightnessService` by a direct call before its write (`noteManualChange`), never through a queue, so the offset or rebaseline flag lands before the next scheduled apply reads it; without that ordering, the 30 s absolute-mode cooldown was only masking the underlying race.
 
 ## Brightness and volume keys: macOS 27.3 permissions
 
