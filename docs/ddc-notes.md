@@ -19,7 +19,7 @@ ships as a result. Read this before touching DDCService or chasing a
   whole display-to-channel map is flushed on any display reconfiguration
   (IDs get reshuffled with no removal event).
 - `Crisp/Services/BrightnessService.swift`: routing and pacing. DDC when
-  it works, full-range software gamma when `ddcAvailable` latches false (3
+  it works, full-range software gamma when `Channel.available` latches false (3
   consecutive failed writes), and full-range software gamma while a
   display is in HDR mode (`hdrDimmedDisplays`, pushed by
   BrightnessBoostService): a DisplayHDR monitor owns its luminance and
