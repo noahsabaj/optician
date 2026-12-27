@@ -1,5 +1,5 @@
+import Combine
 import SwiftUI
-import ApplicationServices
 
 // MARK: - Shared Icon Helper
 
@@ -161,12 +161,15 @@ extension View {
 
     /// Runs `action` once the screens have settled: one change posts several notifications.
     func onScreensSettled(perform action: @escaping () -> Void) -> some View {
-        onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-        ) { _ in action() }
+        onReceive(screensSettled) { _ in action() }
     }
 }
+
+/// One for all views: made in a body, a redraw can replace it and lose the event it was holding.
+@MainActor private let screensSettled =
+    NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+        .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
+        .share()
 
 private struct PanelRowPress: ViewModifier {
     let guarded: Bool

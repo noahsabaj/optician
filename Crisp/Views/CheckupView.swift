@@ -92,14 +92,16 @@ private struct CheckupSection: View {
                 display.$ddcOff.dropFirst().map { _ in }
             ).receive(on: RunLoop.main)  // the new value is in place only after it is published
         ) { _ in refresh() }
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-                .merge(with: NotificationCenter.default.publisher(for: .crispDisplayColorModeNeedsRefresh))
-                .merge(with: NotificationCenter.default.publisher(for: BrightnessService.routeChanged))
-                .merge(with: NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
-                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-        ) { _ in refresh() }
+        .onReceive(Self.outsideChanges) { _ in refresh() }
     }
+
+    /// One for all sections: made in the body, a redraw can replace it and lose the event it was holding.
+    private static let outsideChanges = Publishers.MergeMany([
+        NSApplication.didChangeScreenParametersNotification, .crispDisplayColorModeNeedsRefresh,
+        BrightnessService.routeChanged, NSApplication.didBecomeActiveNotification
+    ].map { NotificationCenter.default.publisher(for: $0) })
+        .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
+        .share()
 
     private func refresh() {
         let findings = DisplayCheckupService.findings(for: display)
