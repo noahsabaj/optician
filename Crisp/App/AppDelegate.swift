@@ -219,6 +219,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     DisplayColorModeService.shared.restoreAfterWakeIfNeeded(for: display)
                 }
                 DitherService.shared.reapply()
+                // A monitor slow to leave standby looks unplugged at first, and macOS doesn't say when it is there.
+                Task { await PhysicalDisplayToggleService.shared.recoverStrandedSoftReconnect() }
                 // Once per wake, at the first pass that lists an external: toggle True Tone so
                 // macOS recomputes it (#131).
                 if self?.fullWakePending == true, dm.displays.contains(where: { !$0.isBuiltin }) {

@@ -16,6 +16,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         loadDesired()
         loadParked()
         observeSleepAndWake()
+        retryStrandedWhenTheMenuOpens()
     }
 
     /// The restore below needs a DisplayInfo to read and put back a display's HDR switch, and this
@@ -50,6 +51,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
         case wouldLeaveNoActiveDisplay
         case configurationFailed(CGError)
         case displayNotFound
+        /// Not sent: what called for it was over once DDC was idle.
+        case noLongerDue
         /// The 10s wrapper only stops waiting; it can't cancel CGCompleteDisplayConfiguration,
         /// so this is not proof the change didn't take.
         case timedOut
@@ -62,7 +65,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
                 return String(localized: "Refusing to disconnect: it would leave no active display.")
             case .configurationFailed(let err):
                 return String(localized: "Display configuration failed (CGError \(String(err.rawValue))).")
-            case .displayNotFound:
+            case .displayNotFound, .noLongerDue:
                 return String(localized: "Display not found.")
             case .timedOut:
                 return String(localized: "Display configuration timed out.")
@@ -80,8 +83,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// Dead-man markers for displays softReconnect is (or was, if the app died) mid-toggle on.
     /// A list: two displays can blink at once. See softReconnect / recoverStrandedSoftReconnect.
     private let softReconnectPendingKey = "crisp.PhysicalDisplayToggleService.softReconnectPending"
-    /// Displays whose softReconnect is mid-blink right now, so recovery and the disabled-display
-    /// sweep don't re-enable one out from under its own retry loop.
+    /// Displays whose softReconnect is mid-blink right now, so recovery doesn't re-enable one out
+    /// from under its own retry loop.
     private var softReconnectInFlight: Set<String> = []
     /// UUIDs mid-reconnect right now. reconcile() must not read `disconnected` for these: a
     /// reconfig callback firing before setEnabled(true) returns would see the record still in
@@ -92,24 +95,20 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// it does not send a second change into the pending one.
     private var awaitingLateCommit: Set<String> = []
 
-    private func pendingSoftReconnectUUIDs() -> [String] {
-        UserDefaults.standard.stringArray(forKey: softReconnectPendingKey) ?? []
-    }
-
-    private func addPendingSoftReconnect(_ displayUUID: String) {
-        var pending = pendingSoftReconnectUUIDs()
-        guard !pending.contains(displayUUID) else { return }
-        pending.append(displayUUID)
-        UserDefaults.standard.set(pending, forKey: softReconnectPendingKey)
+    private var pendingSoftReconnects: [StrandedDisplay] {
+        get { StrandedDisplay.list(from: UserDefaults.standard.object(forKey: softReconnectPendingKey)) }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: softReconnectPendingKey)
+            } else {
+                UserDefaults.standard.encode(newValue, forKey: softReconnectPendingKey)
+            }
+        }
     }
 
     private func removePendingSoftReconnect(_ displayUUID: String) {
-        let pending = pendingSoftReconnectUUIDs().filter { $0 != displayUUID }
-        if pending.isEmpty {
-            UserDefaults.standard.removeObject(forKey: softReconnectPendingKey)
-        } else {
-            UserDefaults.standard.set(pending, forKey: softReconnectPendingKey)
-        }
+        pendingSoftReconnects.removeAll { $0.uuid == displayUUID }
+        strandedTries[displayUUID] = nil
     }
 
     // MARK: - Logging
@@ -393,7 +392,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
         // Two callers can race the same display; a fixed virtual-display identity can't be
         // created twice, so the first blink wins and the rest adopt its result.
         guard !softReconnectInFlight.contains(blinkUUID) else { return false }
-        let startID = display.displayID
+        // Not the entry's ID: the caller can have waited minutes for a password, and another monitor can have it now.
+        guard let startID = CGHelpers.onlineDisplay(uuid: blinkUUID) else { return false }
         // Captured before the sleep guard exists: re-enumeration can land on macOS's default
         // mode, and the guard's own arrival can itself knock the panel to a lower refresh rate.
         let previousMode = CGDisplayCopyDisplayMode(startID)
@@ -402,10 +402,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         // lid-open laptops never need the guard. See docs/display-notes.md (softReconnect).
         var sleepGuard: CGVirtualDisplay?
         if Self.hasBattery && wouldLeaveNoActiveDisplay(startID) {
-            // Reuse a guard parked by a previous unresolved blink; the fixed identity can't exist twice.
-            sleepGuard = lingeringSleepGuard
-            lingeringSleepGuard = nil
-            if sleepGuard == nil { sleepGuard = await makeBlinkSleepGuard() }
+            sleepGuard = await makeBlinkSleepGuard()
             if sleepGuard == nil { return false }
         }
         // Held (released) at every exit below; releasing it is what removes the display.
@@ -417,44 +414,65 @@ final class PhysicalDisplayToggleService: ObservableObject {
         defer { softReconnectInFlight.remove(blinkUUID) }
         // Persisted before disabling: if the app dies mid-toggle, recoverStrandedSoftReconnect
         // finds this at the next launch and finishes the job.
-        addPendingSoftReconnect(blinkUUID)
-        guard case .success = await setEnabled(false, displayID: startID) else {
+        let marker = StrandedDisplay(uuid: blinkUUID, displayID: startID, monitor: port(of: startID).monitor)
+        pendingSoftReconnects = [marker] + pendingSoftReconnects.filter { $0.uuid != blinkUUID }
+        let disabled = await setEnabled(false, displayID: startID, if: { CGHelpers.onlineDisplay(uuid: blinkUUID) == startID })
+        guard await wentOff(startID, after: disabled) else {
             removePendingSoftReconnect(blinkUUID)
             return false
         }
-        // Wait for the framebuffer to actually drop before re-enabling (0.9s ceiling if the event never comes).
+        // Wait for the framebuffer to actually drop before re-enabling (0.9s ceiling if the event never comes),
+        // and for this app's display list to show it: while that lags, the display looks like it is back already.
         await ReconfigEvents.shared.next(for: startID, matching: .removeFlag, timeout: 0.9)
+        _ = await verifyOffline(displayID: startID, timeout: 4.0)
         var backOnline = false
-        for _ in 0..<3 {
+        for attempt in 0..<3 {
             let targetID = CGHelpers.knownDisplay(uuid: blinkUUID) ?? startID
             // Fired without awaiting: the result is untrustworthy either way (see
             // verifyBackOnline), and the commit can block ~10s after the display is actually
             // back. Enumeration is the only proof. See docs/display-notes.md (softReconnect).
-            Task { _ = await setEnabled(true, displayID: targetID) }
+            // The first is sent in any case, unless the user wants the display off by now: what goes off here has
+            // to come back, and right after the change nothing that is read can be relied on. A later one can wait
+            // behind the commit before it, and then the display can be back or its cable out, or the screens go to
+            // sleep (see nextStranded).
+            Task {
+                _ = await setEnabled(true, displayID: targetID, if: {
+                    guard !isDisconnected(uuid: blinkUUID) else { return false }
+                    return attempt == 0 || CGHelpers.onlineDisplay(uuid: blinkUUID) == nil
+                        && !screensAsleep && !marker.isUnplugged(port(of: startID))
+                })
+            }
             // Must outlast a display link handshake (2-4s), or re-issuing enable mid-sync restarts it.
             if await verifyBackOnline(uuid: blinkUUID, timeout: 4.0) { backOnline = true; break }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
         if !backOnline {
-            // Don't leave a display our own disable may have stranded; drop the in-flight claim
-            // first so the sweep below doesn't skip the very display it's here to rescue.
+            // The in-flight claim goes first, or the recovery would leave this very display alone. Here, so that a
+            // late return still lands in the success path below (mode restore, guard release timing).
             softReconnectInFlight.remove(blinkUUID)
-            await reenableUnintentionallyDisabled()
-            // One more look before declaring failure: slow re-enumeration must still land in
-            // the success path below (mode restore, guard release timing).
-            backOnline = await verifyBackOnline(uuid: blinkUUID, timeout: 2.0)
+            // One already at work on another display takes this one next.
+            while strandedRecoveryInFlight { try? await Task.sleep(nanoseconds: 100_000_000) }
+            await recoverStrandedSoftReconnect()
+            backOnline = CGHelpers.onlineDisplay(uuid: blinkUUID) != nil
         }
-        guard backOnline else {
-            // Marker stays so refresh/relaunch keeps retrying; the sleep guard is parked
-            // (not released) or a lid-closed portable would sleep with the display stranded.
-            if sleepGuard != nil { lingeringSleepGuard = sleepGuard }
-            return false
-        }
+        // The marker stays, for the next wake, launch or look at the menu.
+        guard backOnline else { return false }
         removePendingSoftReconnect(blinkUUID)
         if let previousMode, let backID = CGHelpers.knownDisplay(uuid: blinkUUID) {
             await restoreAfterBlink(previousMode, on: backID)
         }
         return true
+    }
+
+    /// A reported failure doesn't prove that nothing happened, and a change that timed out can still land (see
+    /// ToggleError.timedOut): what went off after all has to come back too.
+    private func wentOff(_ displayID: CGDirectDisplayID, after disable: Result<Void, ToggleError>) async -> Bool {
+        switch disable {
+        case .success: true
+        case .failure(.noLongerDue): false
+        case .failure(.timedOut): await verifyOffline(displayID: displayID, timeout: Self.lateCommitWindow)
+        case .failure: await verifyOffline(displayID: displayID, timeout: 2.0)
+        }
     }
 
     /// Re-enumeration renumbers every mode ID, so the captured mode can't be re-applied directly; re-find
@@ -477,7 +495,10 @@ final class PhysicalDisplayToggleService: ObservableObject {
 
     /// Runs SLSConfigureDisplayEnabled inside a CG transaction with `.permanently` (matching
     /// Lunar BlackOut, screen_tune, BetterDisplay), which is what makes the disconnect stick.
-    private func setEnabled(_ enabled: Bool, displayID: CGDirectDisplayID) async -> Result<Void, ToggleError> {
+    /// `isDue` is asked right before, because the wait for DDC can take seconds.
+    private func setEnabled(
+        _ enabled: Bool, displayID: CGDirectDisplayID, if isDue: () -> Bool = { true }
+    ) async -> Result<Void, ToggleError> {
         let action = enabled ? "enable" : "disable"
         let waited = DispatchTime.now()
         // No DDC traffic while this transaction runs: WindowServer's enable can wait behind an
@@ -487,6 +508,11 @@ final class PhysicalDisplayToggleService: ObservableObject {
         let heldMs = DDCService.millisSince(waited)
         if heldMs > DDCService.slowOpThresholdMs {
             Self.log.notice("\(action, privacy: .public) \(displayID, privacy: .public): waited \(Int(heldMs), privacy: .public) ms for DDC to go idle")
+        }
+        guard isDue() else {
+            releaseDDC()
+            Self.log.notice("\(action, privacy: .public) \(displayID, privacy: .public): not sent, no longer due")
+            return .failure(.noLongerDue)
         }
         let result: Result<Void, ToggleError> = await CGHelpers.runWithTimeout(
             seconds: 10, fallback: .failure(.timedOut)
@@ -530,25 +556,10 @@ final class PhysicalDisplayToggleService: ObservableObject {
         return result
     }
 
-    /// Safety net for softReconnect's re-enable retries all failing: sweeps every SLS-disabled
-    /// display Crisp didn't disconnect on purpose, so a transient failure can't leave a screen
-    /// stuck black. Leaves other apps' intentional disables alone.
-    private func reenableUnintentionallyDisabled() async {
-        let onlineSet = Set(CGHelpers.onlineDisplays())
-        let intentionalUUIDs = Set(disconnected.map { $0.uuid })
-        for id in CGHelpers.knownDisplays() where !onlineSet.contains(id) {
-            let displayUUID = uuid(for: id)
-            guard !intentionalUUIDs.contains(displayUUID) else { continue }
-            // A display mid-blink is off on purpose; racing it here would fight its own retry loop.
-            guard !softReconnectInFlight.contains(displayUUID) else { continue }
-            _ = await setEnabled(true, displayID: id)
-        }
-    }
-
     /// True once the display is back in the online list, which omits SLS-disabled displays, so "online"
     /// doubles as the enabled check. A successful setEnabled transaction is NOT proof: around sleep
     /// transitions it reports success while still disabled (verified live). Only enumeration counts.
-    private func verifyBackOnline(uuid displayUUID: String, timeout: TimeInterval = 1.0) async -> Bool {
+    private func verifyBackOnline(uuid displayUUID: String, timeout: TimeInterval) async -> Bool {
         await CGHelpers.poll(max(Int(timeout * 10), 1)) { CGHelpers.onlineDisplay(uuid: displayUUID) != nil }
     }
 
@@ -688,56 +699,54 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// as restoreInFlight below for restoreIfNoActiveDisplay.
     private var strandedRecoveryInFlight = false
 
-    /// Sleep guard parked by a softReconnect whose display never verifiably returned, keeping a
-    /// lid-closed portable awake so recovery can keep retrying. Released once every marked
-    /// display resolves, or adopted by the next blink.
-    private var lingeringSleepGuard: CGVirtualDisplay?
+    /// How often each marked display was turned on since the launch or the last wake.
+    private var strandedTries: [String: Int] = [:]
 
-    /// Recovery for a softReconnect the app died mid-toggle on (crash, force-quit): the
-    /// dead-man markers name exactly the stranded displays. Cheap no-op unless a marker is
-    /// set; skips any display whose blink is live right now. See docs/display-notes.md
-    /// (softReconnect).
+    /// Turns on what a softReconnect left off: the app died mid-toggle (crash, force-quit), or the
+    /// display never came back. Only those: the marker names them, and StrandedDisplay decides
+    /// whether its ID still means that display. Cheap no-op unless a marker is set. See
+    /// docs/display-notes.md (softReconnect).
     func recoverStrandedSoftReconnect() async {
-        // Also runs with only a parked guard left; the release at the bottom is its only way out.
-        guard isSupported, !strandedRecoveryInFlight,
-              !pendingSoftReconnectUUIDs().isEmpty || lingeringSleepGuard != nil
-        else { return }
+        guard isSupported, !strandedRecoveryInFlight else { return }
         strandedRecoveryInFlight = true
         defer { strandedRecoveryInFlight = false }
-        for markedUUID in pendingSoftReconnectUUIDs() {
-            // Re-checked per iteration: a blink can start for this display while we're awaiting.
-            guard !softReconnectInFlight.contains(markedUUID) else { continue }
-            guard let targetID = CGHelpers.knownDisplay(uuid: markedUUID) else {
-                // Gone entirely: a physical replug brings it back on its own. Known gap: a display that
-                // is still off has no UUID, so it ends here too and stays off.
-                removePendingSoftReconnect(markedUUID)
-                continue
-            }
-            if CGHelpers.onlineDisplays().contains(targetID) {
-                // Recovered normally (or a previous sweep already brought it back).
-                removePendingSoftReconnect(markedUUID)
-                continue
-            }
-            var recovered = false
-            for _ in 0..<3 {
-                // Never trust the API result alone (see verifyBackOnline): a lying "success" is
-                // exactly how a clamshell-sleep interruption erased a marker while still disabled.
-                if case .success = await setEnabled(true, displayID: targetID),
-                   await verifyBackOnline(uuid: markedUUID) {
-                    recovered = true
-                    break
-                }
-                try? await Task.sleep(nanoseconds: 300_000_000)
-            }
-            if !recovered { await reenableUnintentionallyDisabled() }
-            // Cleared only if verifiably back; otherwise the marker stays for the next retry.
-            if recovered || CGHelpers.onlineDisplays().contains(targetID) {
-                removePendingSoftReconnect(markedUUID)
-            }
+        while let target = nextStranded() {
+            let result = await setEnabled(true, displayID: target.id, if: {
+                guard nextStranded() == target else { return false }
+                strandedTries[target.uuid, default: 0] += 1
+                Self.log.notice("a soft reconnect left \(target.uuid, privacy: .public) off, turning on id \(target.id, privacy: .public)")
+                return true
+            })
+            if case .failure(.noLongerDue) = result { continue }
+            // Never trust the API result alone. Longer than softReconnect waits between its own tries: each
+            // enable restarts the link handshake, and a link slower than those tries never finished one.
+            _ = await verifyBackOnline(uuid: target.uuid, timeout: 10.0)
         }
-        // Released once no marker remains: every marked display is back online or gone.
-        if lingeringSleepGuard != nil, pendingSoftReconnectUUIDs().isEmpty {
-            lingeringSleepGuard = nil
+    }
+
+    /// Drops the markers that have nothing left to do and names the next display to turn on.
+    private func nextStranded() -> StrandedDisplay.Target? {
+        let pending = pendingSoftReconnects
+        // Turned on while the screens go to sleep, a display stays off until logout (#246).
+        guard !pending.isEmpty, !screensAsleep else { return nil }
+        let online = Set(CGHelpers.onlineDisplays())
+        let next = StrandedDisplay.next(
+            in: pending, tries: strandedTries,
+            listed: online.union(CGHelpers.knownDisplays()).map {
+                StrandedDisplay.Listed(id: $0, uuid: CGHelpers.uuidString(for: $0), isOnline: online.contains($0))
+            },
+            disconnected: disconnected.map { ($0.uuid, $0.displayID) }, blinking: softReconnectInFlight, port: port)
+        next.forget.forEach(removePendingSoftReconnect)
+        return next.turnOn
+    }
+
+    /// One more try each time: macOS says nothing when a display that is off is plugged in again (#303), and
+    /// someone who looks for a dark one opens the menu.
+    private func retryStrandedWhenTheMenuOpens() {
+        NotificationCenter.default.onMain(.crispPanelDidOpen) { [weak self] in
+            guard let self else { return }
+            strandedTries = strandedTries.mapValues { min($0, StrandedDisplay.tryLimit - 1) }
+            Task { await self.recoverStrandedSoftReconnect() }
         }
     }
 
@@ -763,8 +772,12 @@ final class PhysicalDisplayToggleService: ObservableObject {
     private var screensAsleep = false
 
     /// Read on every pass rather than once: the wake notification can land after the
-    /// first callback of that wake has already started the settle.
+    /// first callback of that wake has already started the settle. A soft reconnect or its
+    /// recovery gets the same time: enough for its first try, and a rescue before that would turn
+    /// on a display the user disconnected and drop its record. If the first try brings nothing
+    /// back, a dark desk is worse.
     private func repollLimit(askedAt asked: DispatchTime) -> Int {
+        if strandedRecoveryInFlight || !softReconnectInFlight.isEmpty { return Self.wakeSettleRepolls }
         guard let lastWake, lastWake + Self.wakeSettleSpan > asked else { return Self.settleRepolls }
         return Self.wakeSettleRepolls
     }
@@ -1034,6 +1047,7 @@ extension PhysicalDisplayToggleService {
     private func noteWake() {
         lastWake = .now()
         screensAsleep = false
+        strandedTries = [:]
         Self.log.notice("wake noted: the blackout restore allows \(Self.wakeSettleRepolls, privacy: .public) re-polls for \(Int(Self.wakeSettleSpan), privacy: .public) s")
         // A rescue that stood down while the screens were asleep gets no callback to re-ask it
         // when only the screens wake (a display sleep, or a keyboard wake in clamshell).
@@ -1068,10 +1082,25 @@ extension PhysicalDisplayToggleService {
     private func attachedProductNames() -> Set<String>? {
         var nodes: [ReconnectableDisplays.FramebufferNode] = []
         IORegistry.forEach(ofClass: "IOMobileFramebuffer") { entry in
-            let attributes: [String: Any]? = IORegistry.property("DisplayAttributes", of: entry)
-            let product = attributes?["ProductAttributes"] as? [String: Any]
-            nodes.append(ReconnectableDisplays.FramebufferNode(productName: product?["ProductName"] as? String))
+            nodes.append(ReconnectableDisplays.FramebufferNode(
+                productName: Self.productAttributes(of: entry)?["ProductName"] as? String))
         }
         return ReconnectableDisplays.attachedProductNames(from: nodes)
+    }
+
+    private static func productAttributes(of framebuffer: io_service_t) -> [String: Any]? {
+        let attributes: [String: Any]? = IORegistry.property("DisplayAttributes", of: framebuffer)
+        return attributes?["ProductAttributes"] as? [String: Any]
+    }
+
+    /// What is plugged in at a display's port, lit or turned off, by the same EDID attributes: CoreDisplay names the
+    /// framebuffer of an ID also while the display is off (measured 2026-12-27).
+    private func port(of displayID: CGDirectDisplayID) -> StrandedDisplay.Port {
+        guard let location = DDCService.shared.channelLocation(for: displayID) else { return .unreadable }
+        return IORegistry.first(ofClass: "IOMobileFramebuffer") { entry -> StrandedDisplay.Port? in
+            guard IORegistry.path(of: entry) == location else { return nil }
+            guard let product = Self.productAttributes(of: entry) else { return .empty }
+            return DDCService.displayIdentity(from: product).map { .monitor($0) } ?? .unreadable
+        } ?? .unreadable
     }
 }

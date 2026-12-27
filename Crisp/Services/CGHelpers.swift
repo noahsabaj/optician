@@ -22,7 +22,8 @@ enum CGHelpers {
         displayList(CGGetActiveDisplayList)
     }
 
-    /// Every display the window server knows, those that are off included. Those have no UUID: find them by ID.
+    /// Every display the window server knows. Those that are off have no UUID, and they are not only the ones someone
+    /// turned off: the built-in of a closed laptop and every empty port are listed too.
     static func knownDisplays() -> [CGDirectDisplayID] {
         displayList(SLSGetDisplayList)
     }

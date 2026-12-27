@@ -7,7 +7,7 @@ import CoreGraphics
 /// `services` are in IORegistry traversal order; `displays` are externals in
 /// `CGGetOnlineDisplayList` order. Both are order-sensitive: don't sort either.
 enum DDCServiceMatcher {
-    struct Identity: Equatable {
+    struct Identity: Codable, Equatable {
         let vendor: UInt32
         let product: UInt32
         let serial: UInt32

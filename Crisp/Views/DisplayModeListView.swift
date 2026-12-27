@@ -413,8 +413,10 @@ final class DisplayModeController: ObservableObject {
                 // Before the soft-reconnect, whose arrival would put a saved mirror size back.
                 if !on { MirroredModeService.shared.forgetSaved(for: display) }
                 // The blank display resigns the panel's key and would auto-close it; suppress that so
-                // Resolution stays open.
-                PanelOpenGuard.suppressAutoDismiss = true
+                // Resolution stays open. For 20 s at most: a display that doesn't come back is tried for longer,
+                // and clicks outside have to close the panel again.
+                let release = PanelOpenGuard.holdOff(for: 20)
+                release()
                 defer { PanelOpenGuard.suppressAutoDismiss = false }
                 let reconnected = await PhysicalDisplayToggleService.shared.softReconnect(display)
                 HiDPIService.shared.refreshModes(for: display)
@@ -423,7 +425,7 @@ final class DisplayModeController: ObservableObject {
                 refreshSmoothWouldPrompt()
                 if !reconnected && smoothOn != on {
                     // Blink refused or never landed: the write is on disk but needs a real reconnect. Check
-                    // ground truth, not `reconnected`: a retry-exhausted sweep can still complete the blink.
+                    // ground truth, not `reconnected`: a display that came back late has read it all the same.
                     withAnimation {
                         reconnectHint = String(
                             localized: "Saved. Unplug and replug the monitor cable, or restart your Mac, to apply.")
