@@ -98,7 +98,7 @@ final class BrightnessService: @unchecked Sendable {
     private var softwareBrightnessFactors: [CGDirectDisplayID: Double] = [:]
     private let softwareBrightnessLock = NSLock()
 
-    /// By UUID, like GammaPersistenceKey (#32): a raw ID could hand this dimming factor to another display.
+    /// By UUID, for GammaPersistenceKey's reason (#32).
     private static func softBrightnessKey(uuid: String) -> String { "crisp.softBrightness.uuid.\(uuid)" }
 
     /// Moves legacy displayID-keyed factors onto the UUID key. Same rules as

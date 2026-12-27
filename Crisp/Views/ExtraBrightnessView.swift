@@ -17,8 +17,8 @@ struct ExtraBrightnessView: View {
             SettingSwitchRow(inForm: inForm, icon: "sun.max.fill", color: .yellow,
                              label: "Extra Brightness", isOn: Binding(get: { isOn }, set: request))
             .onAppear { isOn = BrightnessBoostService.shared.isEnabled(for: display) }
-            // The service can silently disable boost (BrightnessBoostService.headroomLossPolls); re-read on
-            // every panel open.
+            // The service can silently disable boost (BrightnessBoostService, lost headroom); re-read on every
+            // panel open.
             .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in
                 isOn = BrightnessBoostService.shared.isEnabled(for: display)
             }

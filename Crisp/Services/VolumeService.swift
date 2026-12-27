@@ -66,7 +66,7 @@ final class VolumeService: ObservableObject {
         !display.volumeSupported || unanswered.contains(display.displayID)
     }
 
-    /// Reused IDs must not inherit state. rememberedCapable stays: UUID-keyed and permanent.
+    /// The display is gone (DisplayManager). rememberedCapable stays: UUID-keyed and permanent.
     func invalidate(for displayID: CGDirectDisplayID) {
         unanswered.remove(displayID)
         ddcMax.removeValue(forKey: displayID)

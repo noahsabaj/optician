@@ -1,9 +1,7 @@
 import Foundation
 
-/// The main thread's answer to one key press, for the key tap's own thread. The tap thread waits a short
-/// time for it. If the main thread has not started by then, the tap thread answers by itself, and the main
-/// thread acts later only when that answer was to take the press. See
-/// docs/best-practice/event-tap-threading.md.
+/// The main thread's answer to one key press, for the key tap's own thread, which waits for it a short time
+/// only (see wait; docs/best-practice/event-tap-threading.md).
 final class KeyPressAnswer: @unchecked Sendable {
     private enum State { case pending, takenLate, deciding, abandoned, decided(Bool) }
 
