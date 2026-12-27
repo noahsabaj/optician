@@ -209,16 +209,9 @@ final class PhysicalDisplayToggleService: ObservableObject {
     private func liveDisplayPortCount() -> Int? {
         var nodes: [ScreenCount.PortNode] = []
         for cls in ["IOPortTransportStateDisplayPort", "IOPortTransportStateCIO", "IOPortTransportStateCC"] {
-            var it: io_iterator_t = 0
-            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(cls), &it) == KERN_SUCCESS else { continue }
-            defer { IOObjectRelease(it) }
-            while case let node = IOIteratorNext(it), node != 0 {
-                defer { IOObjectRelease(node) }
-                let hpd = IORegistryEntryCreateCFProperty(node, "HPD_StateDescription" as CFString, kCFAllocatorDefault, 0)?
-                    .takeRetainedValue() as? String
-                let sinks = IORegistryEntryCreateCFProperty(node, "SinkCount" as CFString, kCFAllocatorDefault, 0)?
-                    .takeRetainedValue() as? Int ?? 0
-                nodes.append(ScreenCount.PortNode(hpd: hpd, sinkCount: sinks))
+            IORegistry.forEach(ofClass: cls) { node in
+                nodes.append(ScreenCount.PortNode(hpd: IORegistry.property("HPD_StateDescription", of: node),
+                                                  sinkCount: IORegistry.property("SinkCount", of: node) ?? 0))
             }
         }
         return ScreenCount.portCap(nodes)
@@ -1145,6 +1138,7 @@ extension PhysicalDisplayToggleService {
     /// reconnect. An unplugged one keeps its record, so a re-plug turns it off again (#101),
     /// but gets no row: Reconnect cannot bring it back.
     var reconnectable: [DisconnectedDisplay] {
+        guard !disconnected.isEmpty else { return [] }
         let attached = attachedProductNames()
         return disconnected.filter { record in
             ReconnectableDisplays.isReconnectable(
@@ -1165,21 +1159,10 @@ extension PhysicalDisplayToggleService {
     /// one plugged in shows both rows; match the EDID serial if that comes up.
     private func attachedProductNames() -> Set<String>? {
         var nodes: [ReconnectableDisplays.FramebufferNode] = []
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault, IOServiceMatching("IOMobileFramebuffer"), &iterator
-        ) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iterator) }
-        var entry = IOIteratorNext(iterator)
-        while entry != IO_OBJECT_NULL {
-            let attributes = IORegistryEntryCreateCFProperty(
-                entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0
-            )?.takeRetainedValue() as? [String: Any]
+        IORegistry.forEach(ofClass: "IOMobileFramebuffer") { entry in
+            let attributes: [String: Any]? = IORegistry.property("DisplayAttributes", of: entry)
             let product = attributes?["ProductAttributes"] as? [String: Any]
-            let name = product?["ProductName"] as? String
-            nodes.append(ReconnectableDisplays.FramebufferNode(productName: name))
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iterator)
+            nodes.append(ReconnectableDisplays.FramebufferNode(productName: product?["ProductName"] as? String))
         }
         return ReconnectableDisplays.attachedProductNames(from: nodes)
     }

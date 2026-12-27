@@ -78,11 +78,12 @@ struct ReconnectDisplaysSection: View {
     @State private var busyUUIDs: Set<String> = []
 
     var body: some View {
+        let records = service.reconnectable
         if settings.showConnectionSwitches {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(service.reconnectable) { DisconnectedSwitchRow(record: $0) }
+                ForEach(records) { DisconnectedSwitchRow(record: $0) }
             }
-        } else if !service.reconnectable.isEmpty {
+        } else if !records.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Disconnected")
                     .font(.caption)
@@ -91,7 +92,7 @@ struct ReconnectDisplaysSection: View {
                     .padding(.top, 4)
                     .padding(.bottom, 2)
 
-                ForEach(service.reconnectable) { record in
+                ForEach(records) { record in
                     DisconnectedDisplayRow(
                         record: record,
                         busy: busyUUIDs.contains(record.uuid),
