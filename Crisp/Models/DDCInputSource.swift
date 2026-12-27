@@ -107,8 +107,7 @@ enum DDCInputSource {
 enum DDCCapabilities {
     /// The request bytes after the 0x51 sub-address, checksum included.
     static func request(offset: Int) -> [UInt8] {
-        let payload: [UInt8] = [0x83, 0xF3, UInt8((offset >> 8) & 0xFF), UInt8(offset & 0xFF)]
-        return payload + [payload.reduce(UInt8(0x6E ^ 0x51), ^)]
+        DDCPacket.message([0x83, 0xF3, UInt8((offset >> 8) & 0xFF), UInt8(offset & 0xFF)])
     }
 
     static let replyLength = 38
@@ -120,8 +119,7 @@ enum DDCCapabilities {
         let length = Int(reply[1] & 0x7F)
         guard length >= 3, length <= 35, reply.count > length + 2,
               Int(reply[3]) << 8 | Int(reply[4]) == offset else { return nil }
-        let checksum = reply[0..<(length + 2)].reduce(UInt8(0x50), ^)
-        guard checksum == reply[length + 2] else { return nil }
+        guard DDCPacket.checksum(0x50, reply[0..<(length + 2)]) == reply[length + 2] else { return nil }
         return Array(reply[5..<(length + 2)])
     }
 }
