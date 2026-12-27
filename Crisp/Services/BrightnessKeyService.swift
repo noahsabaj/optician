@@ -42,8 +42,7 @@ final class BrightnessKeyService: @unchecked Sendable {
     private struct TapState {
         /// The current tap has received an event. On macOS 27.3 a tap made under "Choose Apps" never does (KeyAccess).
         var heardEvent = false
-        /// The main thread did not start on a press in time. Until it runs again, a press gets the answer
-        /// its kind got last, with no wait.
+        /// The main thread did not start on a press in time and has not run since (see consumes).
         var mainIsLate = false
         /// Presses taken since then that the main thread has still to act on.
         var latePresses = 0
@@ -257,8 +256,8 @@ final class BrightnessKeyService: @unchecked Sendable {
 
     // MARK: - Event Handling
     // The callback runs on the tap's thread. Only a brightness, volume or mute key-down is answered on the
-    // main thread, where the displays, the settings and the pointer are, and the tap thread waits for that
-    // answer for a short time only. Every other event returns at once.
+    // main thread, where the displays, the settings and the pointer are (see consumes). Every other event
+    // returns at once.
 
     /// Returns nil to consume the event, or a passthrough of it.
     nonisolated func handleEventFromCallback(

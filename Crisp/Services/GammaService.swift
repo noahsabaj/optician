@@ -70,9 +70,7 @@ final class GammaService: @unchecked Sendable {
         applyInternal(adj, for: displayID)
     }
 
-    /// Drops the in-memory adjustment only: display IDs are reused, and a stale entry
-    /// would otherwise leak onto whatever display inherits the ID next. The UUID-keyed
-    /// persisted copy is untouched; reapplyIfNeeded restores it on reconnect.
+    /// The display is gone (DisplayManager). The saved copy stays; reapplyIfNeeded restores it on reconnect.
     func invalidate(for displayID: CGDirectDisplayID) {
         _ = adjustmentsLock.withLock { activeAdjustments.removeValue(forKey: displayID) }
         fades.removeValue(forKey: displayID)?.cancel()
@@ -124,9 +122,8 @@ final class GammaService: @unchecked Sendable {
         }
     }
 
-    // MARK: - Persistence (displayUUID keyed, survives displayID reassignment; issue #32)
+    // MARK: - Persistence (by UUID, see GammaPersistenceKey)
 
-    /// Keyed by the display's UUID, not CGDirectDisplayID (#32; docs/brightness-notes.md).
     @MainActor
     func saveState(_ adj: GammaAdjustment, for display: DisplayInfo) {
         UserDefaults.standard.set(adj.saved, forKey: GammaPersistenceKey.uuidKey(for: display.displayUUID))

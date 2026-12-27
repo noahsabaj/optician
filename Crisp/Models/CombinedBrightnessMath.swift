@@ -6,8 +6,13 @@ enum CombinedBrightnessMath {
     /// Fine tuning after the nits match; 1.0 means equal estimated nits.
     static let builtinAdjustmentRange: ClosedRange<Double> = 0.1...1.5
     static let defaultBuiltinAdjustment = 1.0
-    /// Must stay aligned with BrightnessService's DDC + gamma blend boundary.
+    /// Below this percent gamma dimming layers on top of the DDC write (docs/brightness-notes.md).
     static let externalGammaBlendThreshold = 15.0
+
+    /// The gamma level that belongs to a DDC level, both in percent.
+    static func gammaShare(ofDDC percent: Double) -> Double {
+        percent < externalGammaBlendThreshold ? percent / externalGammaBlendThreshold * 100.0 : 100.0
+    }
 
     static func validAdjustment(_ value: Double) -> Double {
         value.isFinite

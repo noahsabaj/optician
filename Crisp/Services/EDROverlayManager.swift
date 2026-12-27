@@ -121,7 +121,8 @@ final class EDROverlayManager {
     }
 
     private func align(_ overlay: Overlay, to screen: NSScreen) {
-        guard overlay.window.frame != screen.frame else { return }
+        // Both: AppKit can move the window by itself, and then the layer alone is off.
+        guard overlay.window.frame != screen.frame || overlay.layer.frame.size != screen.frame.size else { return }
         overlay.window.setFrame(screen.frame, display: true)
         overlay.layer.frame = CGRect(origin: .zero, size: screen.frame.size)
     }

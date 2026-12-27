@@ -137,8 +137,7 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
         didSet { defaults.set(brightnessKeyTarget.rawValue, forKey: Keys.brightnessKeyTarget) }
     }
 
-    /// Displays for the `.selected` mode, by stable displayUUID (CGDirectDisplayID can change across
-    /// reconnects).
+    /// Displays for the `.selected` mode, by displayUUID.
     @Published var brightnessKeySelectedDisplayUUIDs = UserDefaults.standard.savedSet(Keys.brightnessKeySelected) {
         didSet { defaults.save(brightnessKeySelectedDisplayUUIDs, forKey: Keys.brightnessKeySelected) }
     }

@@ -95,7 +95,7 @@ final class BrightnessBoostService {
         }
     }
 
-    // MARK: - Persistence (displayUUID keyed, survives displayID reassignment)
+    // MARK: - Persistence
 
     private func enabledKey(_ uuid: String) -> String { "crisp.BoostEnabled.\(uuid)" }
     /// Set when boost itself switched an external into HDR, so disabling reverts it; untouched if the user had HDR on.
