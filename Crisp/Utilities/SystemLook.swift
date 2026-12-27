@@ -7,7 +7,7 @@ enum SystemLook {
     static let isMacOS27OrLater = isAtLeast(27, 0)
     /// 27.2 redrew the brightness and volume HUD (one glyph, a segmented bar).
     static let isMacOS27Point2OrLater = isAtLeast(27, 2)
-    /// The brightness and volume sliders' size (docs/ui-notes.md, control size by OS).
+    /// The brightness and volume sliders' size, as Control Center's (docs/ui-notes.md, control size by OS).
     static let sliderSize: ControlSize = isMacOS27OrLater ? .regular : .small
 
     private static func isAtLeast(_ major: Int, _ minor: Int) -> Bool {

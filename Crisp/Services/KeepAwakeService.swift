@@ -12,6 +12,8 @@ final class KeepAwakeService: ObservableObject {
 
     @Published private(set) var isActive = false
     @Published private(set) var duration = KeepAwakeDuration.untilTurnedOff
+    /// The limit in use; nil while off.
+    var activeDuration: KeepAwakeDuration? { isActive ? duration : nil }
     @Published private(set) var until: Date?
     private var assertionID: IOPMAssertionID = 0
     private var expiry: Timer?

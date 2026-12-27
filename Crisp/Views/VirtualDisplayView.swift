@@ -137,7 +137,6 @@ struct AdvancedVirtualDisplaysTab: View {
                 VirtualDisplayEditor(config: selected, onError: show).id(selected.id)
             }
         }
-        .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
         .sheet(item: $newConfig) { config in
             VirtualDisplayEditor(config: config, onError: show, onCreate: create)
                 .frame(width: 440)

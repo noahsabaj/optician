@@ -1,8 +1,8 @@
 // Finds the highest Extra Brightness factor the built-in panel shows clean, through the app's own overlay:
 //   scripts/probe.sh edr-calibrate
 // One BEEP per step, 4 s each; note the beep after which it gets no brighter or whites clip. DOUBLE beep: done.
-// uses: Crisp/Utilities/NSScreenExtension.swift Crisp/Utilities/MainActorObserver.swift
-// uses: Crisp/Services/EDROverlayManager.swift
+// uses: Crisp/Utilities/NSScreenExtension.swift Crisp/Utilities/NSWindowExtension.swift
+// uses: Crisp/Utilities/MainActorObserver.swift Crisp/Services/EDROverlayManager.swift
 import AppKit
 
 let steps: [Double] = [1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0]

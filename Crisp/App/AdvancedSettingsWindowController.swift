@@ -87,7 +87,9 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
         // height at once and fit() sets it; the scroll view takes over where the screen ends.
         let root = ScrollView {
             view
+                .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
                 .environmentObject(displayManager)
+                .environment(\.inSettingsWindow, true)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
                     MainActor.assumeIsolated {

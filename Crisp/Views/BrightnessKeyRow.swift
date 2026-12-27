@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Brightness keys with no permission (BrightnessKeyRemap): a row of the panel, or of Advanced Settings.
 struct BrightnessKeyRow: View {
-    let inForm: Bool
+    @Environment(\.inSettingsWindow) private var inForm
     @ObservedObject private var remap = BrightnessKeyRemap.shared
 
     private var isOn: Binding<Bool> { Binding(get: { remap.isOn }, set: { remap.set($0) }) }

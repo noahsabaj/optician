@@ -278,7 +278,7 @@ struct SectionDivider: View {
 /// Measured: see docs/ui-notes.md (Color.secondaryReadable)
 extension Color {
     static let secondaryReadable = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        appearance.isDark
             ? .secondaryLabelColor
             : NSColor(white: 0.40, alpha: 1.0)
     })
@@ -288,7 +288,7 @@ extension Color {
     /// Group headers are dimmer than row values, as in the Battery menu (measured in dark mode: header about
     /// 40% white, secondary label 55%). Light mode keeps secondaryReadable.
     static let groupHeader = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        appearance.isDark
             ? NSColor(white: 1.0, alpha: 0.40)
             : NSColor(white: 0.40, alpha: 1.0)
     })
@@ -352,10 +352,16 @@ struct ExpandableRow: View {
 
 // MARK: - SettingSwitchRow
 
-/// A switch row: the panel's icon row, or a plain toggle in Advanced Settings (no icon chips,
-/// docs/DESIGN.md).
+extension EnvironmentValues {
+    /// In the Advanced Settings window, where a setting is a plain row of a form (no icon chips, docs/DESIGN.md).
+    @Entry var inSettingsWindow = false
+}
+
+/// A switch row: the panel's icon row, or a plain toggle in Advanced Settings. Bind it to a setter of your own
+/// where the switch changes hardware: only a click calls that. An onChange handler also runs for a value that was
+/// read again, and switched HDR when the page opened (#384).
 struct SettingSwitchRow: View {
-    let inForm: Bool
+    @Environment(\.inSettingsWindow) private var inForm
     let icon: String
     let color: Color
     let label: LocalizedStringKey
@@ -450,7 +456,7 @@ struct SettingsView: View {
             }
 
             // With full access the keys are set up in Advanced Settings > Keyboard, volume keys included.
-            if keyAccess != .full { BrightnessKeyRow(inForm: false) }
+            if keyAccess != .full { BrightnessKeyRow() }
 
             // An action, not a disclosure, so no chevron (docs/DESIGN.md).
             PanelRow("Advanced Settings…", icon: "slider.horizontal.3").panelRowButton(openAdvancedSettings)

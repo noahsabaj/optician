@@ -26,8 +26,7 @@ struct VolumeSliderView: View {
                 isDragging = editing
                 if !editing { setAll(localVolume) }
             }
-            // Same size as the brightness slider above it (docs/ui-notes.md).
-            .controlSize(SystemLook.isMacOS27OrLater ? .regular : .small)
+            .controlSize(SystemLook.sliderSize)
             .accessibilityLabel(label)
             .accessibilityValue("\(Int(localVolume))%")
             .onChange(of: localVolume) { _, newValue in

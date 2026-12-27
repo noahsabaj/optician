@@ -154,7 +154,6 @@ struct AdvancedGeneralTab: View {
             cliInstalled = CrispctlInstaller.isInstalled
             settings.launchAtLogin = LaunchService.shared.isEnabled  // may change in System Settings
         }
-        .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
     }
 }
 
@@ -177,7 +176,7 @@ struct AdvancedKeyboardTab: View {
     var body: some View {
         Form {
             Section {
-                if keyAccess != .full || remap.isOn { BrightnessKeyRow(inForm: true) }
+                if keyAccess != .full || remap.isOn { BrightnessKeyRow() }
                 if keyAccess == .full || remap.isOn { brightnessTargets }
                 if keyAccess == .full {
                     Picker("Volume Keys", selection: $settings.volumeKeyTarget) {
@@ -258,7 +257,6 @@ struct AdvancedKeyboardTab: View {
         .settingsForm()
         .onAppear(perform: readKeyAccess)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in readKeyAccess() }
-        .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
     }
 
     private func readKeyAccess() {
@@ -316,7 +314,7 @@ struct AdvancedDisplaysTab: View {
     @State private var arranging = false
 
     var body: some View {
-        let displays = advancedSettingsDisplays(displayManager.displays).sorted {
+        let displays = displayManager.displays.physical.sorted {
             ($0.bounds.minX, $0.bounds.minY) < ($1.bounds.minX, $1.bounds.minY)
         }
         let selected = displays.first(where: { $0.displayID == selection }) ?? displays.first
@@ -354,7 +352,6 @@ struct AdvancedDisplaysTab: View {
                     .id(ObjectIdentifier(selected))
             }
         }
-        .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
         .sheet(isPresented: $arranging) {
             VStack(alignment: .trailing, spacing: 12) {
                 ArrangementView()
@@ -438,12 +435,6 @@ private struct SelectionNotch: Shape {
     }
 }
 
-/// Displays the Displays tab lists (all but Crisp's virtual ones); also decides whether the tab shows.
-@MainActor
-func advancedSettingsDisplays(_ displays: [DisplayInfo]) -> [DisplayInfo] {
-    displays.filter { !VirtualDisplayService.shared.isVirtualDisplay($0.displayID) }
-}
-
 /// The settings of one display, grouped by topic as System Settings > Displays groups
 /// them. The card in the panel repeats the ones changed often; a row only in this window
 /// sits in its topic's section like any other (Volume Control). Panel only: applying a
@@ -490,7 +481,7 @@ private struct AdvancedDisplayPage: View {
                     }
                     .disabled(rotation.pending != nil)
                 }
-                NotchView(controller: modes, inForm: true)
+                NotchView(controller: modes)
                 ErrorText(text: modes.errorMessage ?? rotation.errorMessage ?? color.errorMessage ?? errorText)
             }
             Section("Color") {
@@ -514,7 +505,7 @@ private struct AdvancedDisplayPage: View {
                     AdvancedColorModePicker(display: display)
                         .id(screenChanges)
                 }
-                HDRToggleView(display: display, inForm: true)
+                HDRToggleView(display: display)
                 DitheringToggle(display: display)
                     .id(screenChanges)
             }
@@ -524,7 +515,7 @@ private struct AdvancedDisplayPage: View {
                 HStack {
                     Text("Brightness")
                     Spacer()
-                    BrightnessSliderView(display: display, inForm: true)
+                    BrightnessSliderView(display: display)
                         .labelsHidden()
                         .padding(.horizontal, -12)  // the panel's row inset
                         .frame(width: 300)
@@ -532,7 +523,7 @@ private struct AdvancedDisplayPage: View {
                 if !display.isBuiltin {
                     BrightnessControlPicker(display: display)
                 }
-                ExtraBrightnessView(display: display, inForm: true)
+                ExtraBrightnessView(display: display)
                 SystemAutoBrightnessView(display: display)
                     .id(screenChanges)
             }

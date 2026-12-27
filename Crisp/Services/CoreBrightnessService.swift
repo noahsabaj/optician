@@ -38,7 +38,7 @@ final class CoreBrightnessService: ObservableObject {
     /// Event-driven, never polled: dark mode through a distributed notification, Night Shift and True Tone
     /// through a CoreBrightness status callback; both call refresh().
     private func observeSystemChanges() {
-        DistributedNotificationCenter.default().onMain(Notification.Name("AppleInterfaceThemeChangedNotification")) { [weak self] in
+        DistributedNotificationCenter.default().onMain(.systemThemeChanged) { [weak self] in
             self?.refresh()
         }
         // Each client calls this on any status change. responds(to:) guards a client without the selector.

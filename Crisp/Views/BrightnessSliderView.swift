@@ -79,8 +79,7 @@ struct LevelProbe: View {
 
 struct BrightnessSliderView: View {
     @ObservedObject var display: DisplayInfo
-    /// Advanced Settings: never the mode row, not even with the debug switch.
-    var inForm = false
+    @Environment(\.inSettingsWindow) private var inForm
     @State private var localBrightness: Double = 50
     @State private var press = SliderPress()
     @State private var ddcStatus: Bool? = nil  // nil=unknown, true=DDC, false=Software
@@ -93,6 +92,7 @@ struct BrightnessSliderView: View {
 
     var body: some View {
         VStack(spacing: 2) {
+            // Never in Advanced Settings, not even with the debug switch.
             if !inForm, Self.showControlMode { modeRow }
 
             HStack(spacing: 8) {
@@ -134,9 +134,7 @@ struct BrightnessSliderView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                // Matches Control Center's slider size per OS version.
-                // Measured: see docs/ui-notes.md (BrightnessSliderView: control size by OS)
-                .controlSize(SystemLook.isMacOS27OrLater ? .regular : .small)
+                .controlSize(SystemLook.sliderSize)
                 .accessibilityLabel("Display brightness")
                 .accessibilityValue("\(Int(localBrightness))%")
                 .onChange(of: localBrightness) { _, newValue in
@@ -317,7 +315,7 @@ struct CombinedBrightnessView: View {
                     }
                 }
                 .tint(Color.accentColor)
-                .controlSize(SystemLook.isMacOS27OrLater ? .regular : .small)
+                .controlSize(SystemLook.sliderSize)
                 .accessibilityLabel("Combined brightness")
                 .accessibilityValue("\(Int(combinedBrightness))%")
                 .onChange(of: combinedBrightness) { _, newValue in

@@ -393,12 +393,9 @@ enum DisplayIdentifierOverlay {
     private static func makeWindow() -> NSWindow {
         let w = NSWindow(contentRect: .zero, styleMask: .borderless,
                          backing: .buffered, defer: false)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = false
+        w.makeSeeThrough()
         w.ignoresMouseEvents = true
         w.level = .screenSaver
-        w.isReleasedWhenClosed = false
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         let border = NSView()
         border.wantsLayer = true

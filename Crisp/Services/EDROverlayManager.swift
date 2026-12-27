@@ -75,9 +75,7 @@ final class EDROverlayManager {
             defer: false,
             screen: screen
         )
-        window.isReleasedWhenClosed = false
-        window.backgroundColor = .clear
-        window.isOpaque = false
+        window.makeSeeThrough()
         // Shielding level keeps WindowServer's idle-promotion (which drops the compositingFilter) from mattering
         // (docs/brightness-notes.md, Extra Brightness).
         window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
@@ -86,7 +84,6 @@ final class EDROverlayManager {
             .stationary, .canJoinAllSpaces, .ignoresCycle,
             .canJoinAllApplications, .fullScreenAuxiliary
         ]
-        window.hasShadow = false
         window.alphaValue = 0
 
         let metalLayer = CAMetalLayer()

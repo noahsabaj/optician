@@ -5,8 +5,6 @@ import AppKit
 /// the built-in never shows it, as in System Settings.
 struct HDRToggleView: View {
     @ObservedObject var display: DisplayInfo
-    /// Plain form switch for Advanced Settings instead of the panel row.
-    var inForm = false
     @State private var isOn: Bool = false
     /// A user HDR request not yet settled by setHDRPreference. Resyncs skip while it's in flight so a
     /// reconfiguration can't overwrite it with stale state.
@@ -14,11 +12,7 @@ struct HDRToggleView: View {
 
     var body: some View {
         if BrightnessBoostService.shared.isEligibleForHDRToggle(display) {
-            // The request rides on the binding's setter, which only a click calls.
-            // An onChange handler also ran for the resyncs below: a guard flag set
-            // around them was already cleared when it ran, so opening the page
-            // could switch HDR (#384).
-            SettingSwitchRow(inForm: inForm, icon: "tv.fill", color: .purple, label: "HDR",
+            SettingSwitchRow(icon: "tv.fill", color: .purple, label: "HDR",
                              isOn: Binding(get: { isOn }, set: request))
             .onAppear { resyncFromLiveState() }
             // HDR can change outside Crisp (System Settings, auto-boost teardown) while the panel is open;

@@ -6,8 +6,6 @@ import SwiftUI
 struct NotchView: View {
     @ObservedObject var controller: DisplayModeController
     private var display: DisplayInfo { controller.display }
-    /// Plain form switch for Advanced Settings instead of the panel row.
-    var inForm = false
     @State private var isSwitching = false
 
     private var hasNotch: Bool {
@@ -22,7 +20,7 @@ struct NotchView: View {
 
     var body: some View {
         if hasNotch {
-            SettingSwitchRow(inForm: inForm, icon: isNotchHidden ? "eye.slash" : "eye", color: .teal,
+            SettingSwitchRow(icon: isNotchHidden ? "eye.slash" : "eye", color: .teal,
                              label: "Hide Notch Area",
                              isOn: Binding(get: { isNotchHidden }, set: { setNotchHidden($0) }),
                              disabled: isSwitching)

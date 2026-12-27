@@ -5,16 +5,11 @@ import AppKit
 /// (built-in XDR, HDR externals). On an external in SDR, enabling also switches it to HDR.
 struct ExtraBrightnessView: View {
     @ObservedObject var display: DisplayInfo
-    /// Plain form switch for Advanced Settings instead of the panel row.
-    var inForm = false
     @State private var isOn: Bool = false
 
     var body: some View {
         if BrightnessBoostService.shared.isEligible(display) {
-            // The request rides on the binding's setter, which only a click calls,
-            // not on onChange, which also ran for the resyncs below and switched
-            // Extra Brightness on again at every page open (#384).
-            SettingSwitchRow(inForm: inForm, icon: "sun.max.fill", color: .yellow,
+            SettingSwitchRow(icon: "sun.max.fill", color: .yellow,
                              label: "Extra Brightness", isOn: Binding(get: { isOn }, set: request))
             .onAppear { isOn = BrightnessBoostService.shared.isEnabled(for: display) }
             // The service can silently disable boost (BrightnessBoostService, lost headroom); re-read on every

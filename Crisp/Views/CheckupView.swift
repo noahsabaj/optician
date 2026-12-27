@@ -30,7 +30,6 @@ struct CheckupTab: View {
             }
         }
         .settingsForm()
-        .frame(maxWidth: .infinity)
         .onAppear {
             news = CheckupMonitor.shared.worse
             CheckupMonitor.shared.markSeen()

@@ -142,7 +142,7 @@ struct KeepAwakeTimesBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(KeepAwakeDuration.allCases) { duration in
                 CheckmarkRow(label: duration.label,
-                             isSelected: keepAwake.isActive && keepAwake.duration == duration) {
+                             isSelected: keepAwake.activeDuration == duration) {
                     withAnimation(.panelResize) {
                         keepAwake.start(duration)
                         state.collapse(.keepAwakeTimes)

@@ -63,7 +63,7 @@ final class KeepAwakeStatusItem: NSObject {
             let entry = NSMenuItem(title: duration.label, action: #selector(pick(_:)), keyEquivalent: "")
             entry.target = self
             entry.tag = duration.rawValue
-            entry.state = keepAwake.isActive && keepAwake.duration == duration ? .on : .off
+            entry.state = keepAwake.activeDuration == duration ? .on : .off
             menu.addItem(entry)
         }
         if keepAwake.isActive {
