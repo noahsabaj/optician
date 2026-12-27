@@ -25,9 +25,6 @@ line_length:
 identifier_name:
   min_length:
     warning: 1        # short locals (w, h, b, t, a) are idiomatic in this code
-  excluded:
-    - _DisplayServices_GetBrightness  # dlsym'd private symbols keep their real names
-    - _CoreDisplay_GetBrightness
 
 type_name:
   excluded:

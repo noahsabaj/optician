@@ -1,10 +1,5 @@
 import Foundation
-import IOKit
 import CoreGraphics
-
-// CoreDisplay private API: the user-set brightness (0.0-1.0).
-private let _CoreDisplay_GetBrightness = privateSymbol(PrivateFramework.coreDisplay, "CoreDisplay_Display_GetUserBrightness",
-    as: (@convention(c) (CGDirectDisplayID) -> Double).self)
 
 /// Reads the built-in's brightness (macOS auto-adjusts it from ambient light) and syncs it to externals,
 /// with no Intel-only LMU access.
@@ -79,42 +74,12 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
 
     // MARK: - Builtin Brightness
 
-    /// 0.0-1.0, nil without a built-in. Safe off the main thread.
+    /// 0.0-1.0, nil without a built-in or when it does not answer. From the active displays: a mirrored or sleeping
+    /// built-in shows no level to follow. DisplayServices only, since CoreDisplay's answer sticks at 100%
+    /// (docs/brightness-notes.md). Safe off the main thread.
     nonisolated func readBuiltinBrightness() -> Double? {
-        guard let builtinID = CGHelpers.activeDisplays().first(where: { CGDisplayIsBuiltin($0) != 0 }) else {
-            return nil
-        }
-
-        // DisplayServices first: the only API that tracks the real brightness here. Accept 0 as genuinely dark; do
-        // not fall through to CoreDisplay on a dark-but-successful read (the bogus-100% bug, docs/brightness-notes.md).
-        if let getBrightness = displayServicesGetBrightness {
-            var dsValue: Float = 0
-            guard getBrightness(builtinID, &dsValue) == 0 else { return nil }
-            return min(1.0, max(0.0, Double(dsValue)))
-        }
-
-        // Fallback: CoreDisplay (stale on macOS 26).
-        let value = _CoreDisplay_GetBrightness?(builtinID) ?? 0
-        if value > 0 {
-            return min(1.0, max(0.0, value))
-        }
-
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IODisplayConnect"), &iter) == KERN_SUCCESS else {
-            return nil
-        }
-        defer { IOObjectRelease(iter) }
-        var service = IOIteratorNext(iter)
-        while service != IO_OBJECT_NULL {
-            defer { IOObjectRelease(service); service = IOIteratorNext(iter) }
-            var floatValue: Float = 0
-            let kr = IODisplayGetFloatParameter(service, 0, kIODisplayBrightnessKey as CFString, &floatValue)
-            if kr == KERN_SUCCESS && floatValue > 0 {
-                return min(1.0, max(0.0, Double(floatValue)))
-            }
-        }
-
-        return nil
+        CGHelpers.activeDisplays().first(where: CGHelpers.isBuiltin).flatMap(displayServicesBrightness)
+            .map { min(1.0, max(0.0, $0 / 100.0)) }
     }
 
     // MARK: - Polling
