@@ -29,8 +29,7 @@ struct CheckupTab: View {
                 Section("Eye Chart") { EyeChart().padding(.vertical, 6) }
             }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)  // the window's scroll view scrolls
+        .settingsForm()
         .frame(maxWidth: .infinity)
         .onAppear {
             news = CheckupMonitor.shared.worse
@@ -46,12 +45,10 @@ struct CheckupTab: View {
         let name = app.localizedName ?? app.bundleIdentifier ?? "?"
         return HStack(spacing: 12) {
             LevelIcon(level: .problem)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(name) is running too")
-                Text("Two apps controlling the same monitor get in each other's way.").font(.subheadline).foregroundStyle(.secondary)
+            CenteredRow(title: "\(name) is running too",
+                        detail: Text("Two apps controlling the same monitor get in each other's way.")) {
+                Button("Quit \(name)") { app.terminate() }
             }
-            Spacer(minLength: 0)
-            Button("Quit \(name)") { app.terminate() }
         }
         .padding(.vertical, 2)
     }
@@ -79,7 +76,7 @@ private struct CheckupSection: View {
                     .buttonStyle(.link)
                     .frame(maxWidth: .infinity)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            ErrorText(text: error)
         } header: {
             HStack {
                 Text(verbatim: display.name)
@@ -118,8 +115,7 @@ private struct CheckupSection: View {
             trying = nil
             refresh()
             guard outcome == nil || outcome == .failed else { return }
-            error = String(localized: "The monitor did not take the change.")
-            clearErrorLater { error = nil }
+            showError(String(localized: "The monitor did not take the change."), in: $error)
         }
     }
 }
@@ -201,39 +197,22 @@ struct CheckupRow: View {
     @EnvironmentObject var displayManager: DisplayManager
     let action: () -> Void
     @ObservedObject private var monitor = CheckupMonitor.shared
-    @State private var isHovered = false
     @State private var summary = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionDivider()
-            row
+            PanelRow("Checkup", icon: "eyeglasses") {
+                if monitor.worse.isEmpty {
+                    Text(verbatim: summary).font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text("Something got worse").font(.callout).foregroundStyle(.red)
+                }
+            }
+            .panelRowButton(action)
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in refresh() }
-    }
-
-    private var row: some View {
-        HStack(spacing: 8) {
-            MenuItemIcon(systemName: "eyeglasses", active: false).accessibilityHidden(true)
-            Text("Checkup").font(.body)
-            Spacer()
-            if monitor.worse.isEmpty {
-                Text(verbatim: summary).font(.callout).foregroundStyle(.secondary)
-            } else {
-                Text("Something got worse").font(.callout).foregroundStyle(.red)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            action()
-        }
-        .onHover { isHovered = $0 }
-        .rowButton(action)
     }
 
     private func refresh() {

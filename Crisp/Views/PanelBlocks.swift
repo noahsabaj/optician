@@ -95,10 +95,7 @@ struct ExpandableRowStateful: View {
             iconColor: iconColor,
             iconActive: iconActive,
             label: label,
-            isExpanded: Binding(
-                get: { state[keyPath: key] },
-                set: { state[keyPath: key] = $0 }
-            )
+            isExpanded: $state[dynamicMember: key]
         )
     }
 }
@@ -129,7 +126,7 @@ struct DisplayHeaderBlock: View {
 
             // Speaker volume: only when DDC volume answered (#23) and the setting is on.
             if settings.showVolumeSliders && display.volumeSupported {
-                VolumeSliderView(display: display)
+                VolumeSliderView(displays: [display], label: "Speaker volume")
                     .padding(.bottom, 4)
             }
         }
@@ -142,12 +139,9 @@ struct DisplayHeaderBlock: View {
 struct KeepAwakeRow: View {
     @ObservedObject private var keepAwake = KeepAwakeService.shared
     @ObservedObject var state: PanelSectionState
-    @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            MenuItemIcon(systemName: "cup.and.saucer.fill", color: .orange, active: keepAwake.isActive)
-                .accessibilityHidden(true)
+        PanelRow(icon: "cup.and.saucer.fill", color: .orange, active: keepAwake.isActive) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Keep Awake")
                     .font(.body)
@@ -158,14 +152,10 @@ struct KeepAwakeRow: View {
                 }
             }
             // The title, not the row: the switch stays its own element.
-            .rowButton { withAnimation(.panelResize) { state.showKeepAwakeTimes.toggle() } }
+            .rowButton(toggleTimes)
             .accessibilityHint("Click to expand or collapse this section")
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .regular))
-                .foregroundColor(.secondary)
-                .rotationEffect(.degrees(state.showKeepAwakeTimes ? 90 : 0))
-                .accessibilityHidden(true)
+        } trailing: {
+            DisclosureChevron(isExpanded: state.showKeepAwakeTimes)
             Toggle("Keep Awake", isOn: Binding(
                 get: { keepAwake.isActive },
                 set: { on in
@@ -179,28 +169,23 @@ struct KeepAwakeRow: View {
             .labelsHidden()
             .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            withAnimation(.panelResize) { state.showKeepAwakeTimes.toggle() }
-        }
-        .onHover { isHovered = $0 }
+        .panelRowPress(toggleTimes)
+    }
+
+    private func toggleTimes() {
+        withAnimation(.panelResize) { state.showKeepAwakeTimes.toggle() }
     }
 }
 
 struct KeepAwakeTimesBlock: View {
     @ObservedObject private var keepAwake = KeepAwakeService.shared
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(KeepAwakeDuration.allCases) { duration in
                 CheckmarkRow(label: duration.label,
                              isSelected: keepAwake.isActive && keepAwake.duration == duration) {
-                    guard PanelOpenGuard.allowsActivation else { return }
                     withAnimation(.panelResize) {
                         keepAwake.start(duration)
                         state.showKeepAwakeTimes = false
@@ -220,37 +205,19 @@ struct EdgeCrossingRow: View {
 
     var body: some View {
         if displayManager.displays.count > 1 {
-            toggle
-        }
-    }
-
-    private var toggle: some View {
-        Toggle(isOn: $settings.crossDisplayGaps) {
-            HStack(spacing: 8) {
-                MenuItemIcon(systemName: "cursorarrow.motionlines", color: .purple, active: settings.crossDisplayGaps)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Cross Unaligned Edges")
-                        .font(.body)
-                    Text("The pointer jumps to the nearest display where edges don't line up")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
+            PanelSwitch("Cross Unaligned Edges", icon: "cursorarrow.motionlines", color: .purple,
+                        isOn: $settings.crossDisplayGaps) {
+                Text("The pointer jumps to the nearest display where edges don't line up")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .panelRowInset()
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .accessibilityElement(children: .combine)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
     }
 }
 
 struct PanelFooterBlock: View {
-    @State private var quitHovered = false
-
     var body: some View {
         VStack(spacing: 0) {
             Divider().opacity(0.25).padding(.horizontal, 12)
@@ -259,15 +226,8 @@ struct PanelFooterBlock: View {
                     .font(.body)
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 3)
-            .menuRowHover(quitHovered)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                NSApplication.shared.terminate(nil)
-            }
-            .onHover { quitHovered = $0 }
-            .rowButton { NSApplication.shared.terminate(nil) }
+            .panelRowInset()
+            .panelRowButton(guarded: false) { NSApplication.shared.terminate(nil) }
             .padding(.top, 4)
         }
         .padding(.bottom, 8)

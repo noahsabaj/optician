@@ -14,9 +14,6 @@ struct ArrangementView: View {
     @State private var hoveredID: CGDirectDisplayID?
 
     private let canvasHeight: CGFloat = 190
-    /// Fraction of the canvas the displays fill, leaving room to drag to an edge; computeLayout and
-    /// canvasScale share it.
-    private let canvasFillRatio: CGFloat = 0.78
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -50,9 +47,10 @@ struct ArrangementView: View {
 
     @ViewBuilder
     private func thumbnails(canvasSize: CGSize) -> some View {
-        let layout = computeLayout(canvasSize: canvasSize)
+        let layout = layout(in: canvasSize)
+        let rects = Dictionary(zip(displayManager.displays.map(\.displayID), layout?.rects ?? []), uniquingKeysWith: { $1 })
         ForEach(displayManager.displays) { display in
-            let rect = layout[display.displayID] ?? CGRect(x: canvasSize.width / 2, y: canvasSize.height / 2, width: 60, height: 40)
+            let rect = thumbnailRect(display, in: rects, canvas: canvasSize)
             let isDragged = draggedID == display.displayID
             let identified = hoveredID == display.displayID || isDragged
             DisplayThumbnailView(display: display, isDragged: isDragged)
@@ -86,15 +84,11 @@ struct ArrangementView: View {
                             DisplayIdentifierOverlay.hide()
                         }
                 )
-                .position(
-                    x: rect.midX + (isDragged ? dragOffset.width : 0),
-                    y: rect.midY + (isDragged ? dragOffset.height : 0)
-                )
+                .position(x: rect.midX, y: rect.midY)
                 .zIndex(identified ? 2 : 0)
         }
 
-        if let guide = centerGuide, let id = draggedID, let rect = layout[id] {
-            let scale = canvasScale(canvasSize: canvasSize)
+        if let guide = centerGuide, let id = draggedID, let rect = rects[id], let scale = layout?.scale {
             let origin = CGDisplayBounds(id).origin
             let toCanvas = { (p: CGPoint) in
                 CGPoint(x: rect.minX + (p.x - origin.x) * scale, y: rect.minY + (p.y - origin.y) * scale)
@@ -111,68 +105,26 @@ struct ArrangementView: View {
         // Hover/drag name callout: its own canvas layer (.position swallows an overlay lift; see
         // DisplayNameBadge.lift).
         ForEach(displayManager.displays) { display in
-            let rect = layout[display.displayID] ?? CGRect(x: canvasSize.width / 2, y: canvasSize.height / 2, width: 60, height: 40)
-            let isDragged = draggedID == display.displayID
-            if hoveredID == display.displayID || isDragged {
+            if hoveredID == display.displayID || draggedID == display.displayID {
+                let rect = thumbnailRect(display, in: rects, canvas: canvasSize)
                 DisplayNameBadge(name: display.name, lift: false)
-                    .modifier(BadgeAbove(
-                        x: rect.midX + (isDragged ? dragOffset.width : 0),
-                        topY: rect.minY + (isDragged ? dragOffset.height : 0)
-                    ))
+                    .modifier(BadgeAbove(x: rect.midX, topY: rect.minY))
                     .zIndex(3)
                     .transition(.opacity)
             }
         }
     }
 
-    private func computeLayout(canvasSize: CGSize) -> [CGDirectDisplayID: CGRect] {
-        let displays = displayManager.displays
-        guard !displays.isEmpty else { return [:] }
-
-        let allBounds = displays.map { CGDisplayBounds($0.displayID) }
-        let minX = allBounds.map { $0.minX }.min() ?? 0
-        let minY = allBounds.map { $0.minY }.min() ?? 0
-        let maxX = allBounds.map { $0.maxX }.max() ?? 1
-        let maxY = allBounds.map { $0.maxY }.max() ?? 1
-
-        let totalW = maxX - minX
-        let totalH = maxY - minY
-        guard totalW > 0, totalH > 0 else { return [:] }
-
-        let padding: CGFloat = 16
-        let availW = canvasSize.width - padding * 2
-        let availH = canvasSize.height - padding * 2
-
-        let scale = min(availW / totalW, availH / totalH) * canvasFillRatio
-        let scaledW = totalW * scale
-        let scaledH = totalH * scale
-        let offsetX = padding + (availW - scaledW) / 2
-        let offsetY = padding + (availH - scaledH) / 2
-
-        var result: [CGDirectDisplayID: CGRect] = [:]
-        for display in displays {
-            let bounds = CGDisplayBounds(display.displayID)
-            let x = offsetX + (bounds.minX - minX) * scale
-            let y = offsetY + (bounds.minY - minY) * scale
-            let w = bounds.width * scale
-            let h = bounds.height * scale
-            result[display.displayID] = CGRect(x: x, y: y, width: w, height: h)
-        }
-        return result
+    /// Fills 78% of the canvas, which leaves room to drag to an edge.
+    private func layout(in canvasSize: CGSize) -> ArrangementLayout? {
+        ArrangementLayout(screens: displayManager.displays.map { CGDisplayBounds($0.displayID) },
+                          canvas: canvasSize, padding: 16, fill: 0.78)
     }
 
-    private func canvasScale(canvasSize: CGSize) -> CGFloat {
-        let allBounds = displayManager.displays.map { CGDisplayBounds($0.displayID) }
-        guard !allBounds.isEmpty else { return 0 }
-        let minX = allBounds.map { $0.minX }.min() ?? 0
-        let minY = allBounds.map { $0.minY }.min() ?? 0
-        let maxX = allBounds.map { $0.maxX }.max() ?? 1
-        let maxY = allBounds.map { $0.maxY }.max() ?? 1
-        let totalW = maxX - minX
-        let totalH = maxY - minY
-        guard totalW > 0, totalH > 0 else { return 0 }
-        let padding: CGFloat = 16
-        return min((canvasSize.width - padding * 2) / totalW, (canvasSize.height - padding * 2) / totalH) * canvasFillRatio
+    /// Where the display's thumbnail is now, moved along while it is dragged.
+    private func thumbnailRect(_ display: DisplayInfo, in rects: [CGDirectDisplayID: CGRect], canvas: CGSize) -> CGRect {
+        let rect = rects[display.displayID] ?? CGRect(x: canvas.width / 2, y: canvas.height / 2, width: 60, height: 40)
+        return draggedID == display.displayID ? rect.offsetBy(dx: dragOffset.width, dy: dragOffset.height) : rect
     }
 
     private func snappedScreenRect(for display: DisplayInfo, translation: CGSize, scale: CGFloat) -> ArrangementSnap.Result {
@@ -188,8 +140,7 @@ struct ArrangementView: View {
     }
 
     private func updateDrag(for display: DisplayInfo, translation: CGSize, canvasSize: CGSize) {
-        let scale = canvasScale(canvasSize: canvasSize)
-        guard scale > 0 else { dragOffset = translation; return }
+        guard let scale = layout(in: canvasSize)?.scale, scale > 0 else { dragOffset = translation; return }
         let bounds = CGDisplayBounds(display.displayID)
         let snap = snappedScreenRect(for: display, translation: translation, scale: scale)
         dragOffset = CGSize(width: (snap.rect.minX - bounds.minX) * scale,
@@ -198,8 +149,7 @@ struct ArrangementView: View {
     }
 
     private func applyDrag(for display: DisplayInfo, translation: CGSize, canvasSize: CGSize) {
-        let scale = canvasScale(canvasSize: canvasSize)
-        guard scale > 0 else { return }
+        guard let scale = layout(in: canvasSize)?.scale, scale > 0 else { return }
         let snapped = snappedScreenRect(for: display, translation: translation, scale: scale).rect
         let newX = Int(snapped.minX.rounded())
         let newY = Int(snapped.minY.rounded())
@@ -207,14 +157,8 @@ struct ArrangementView: View {
         Task { @MainActor in
             let ok = await ArrangementService.shared.setPosition(
                 x: newX, y: newY, for: display.displayID, among: displayManager.displays)
-            if !ok {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    dragError = String(localized: "Failed to arrange displays. Please try again.")
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                    withAnimation { self.dragError = nil }
-                }
-            }
+            guard !ok else { return }
+            showError(String(localized: "Failed to arrange displays. Please try again."), in: $dragError, animation: .default)
         }
     }
 }
@@ -226,7 +170,7 @@ struct ArrangementView: View {
 func resolveOverlaps(_ rect: CGRect, others: [CGRect]) -> CGRect {
     var r = rect
     for _ in 0..<32 {
-        guard let o = others.first(where: { overlapExtents($0, r) != nil }) else { break }
+        guard let o = others.first(where: { $0.overlaps(r) }) else { break }
         r = snapToDominantSide(r, of: o)
     }
     return r
@@ -247,13 +191,6 @@ private func snapToDominantSide(_ r: CGRect, of o: CGRect) -> CGRect {
         out.origin.x = dx >= 0 ? o.maxX : o.minX - r.width
     }
     return out
-}
-
-/// Positive overlap size, or nil when rects only touch or are disjoint.
-private func overlapExtents(_ a: CGRect, _ b: CGRect) -> (x: CGFloat, y: CGFloat)? {
-    let ox = min(a.maxX, b.maxX) - max(a.minX, b.minX)
-    let oy = min(a.maxY, b.maxY) - max(a.minY, b.minY)
-    return (ox > 0 && oy > 0) ? (ox, oy) : nil
 }
 
 // MARK: - Display Name Badge
@@ -301,10 +238,7 @@ struct DisplayNameBadge: View {
         Group {
             if lift {
                 callout
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: BadgeHeightKey.self, value: g.size.height)
-                    })
-                    .onPreferenceChange(BadgeHeightKey.self) { if $0 > 0 { height = $0 } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                     .offset(y: -height)   // lift fully above; tail meets the anchor's top edge
             } else {
                 callout
@@ -312,11 +246,6 @@ struct DisplayNameBadge: View {
         }
         .allowsHitTesting(false)
     }
-}
-
-private struct BadgeHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Places a callout so its tail tip lands on (x, topY), measuring its height (seeded so the first frame is
@@ -328,10 +257,7 @@ private struct BadgeAbove: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(GeometryReader { g in
-                Color.clear.preference(key: BadgeHeightKey.self, value: g.size.height)
-            })
-            .onPreferenceChange(BadgeHeightKey.self) { if $0 > 0 { height = $0 } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .position(x: x, y: topY - height / 2)
     }
 }
@@ -409,24 +335,22 @@ struct DisplayThumbnailView: View {
 enum DesktopWallpaper {
     private static var cache: [URL: NSImage] = [:]
 
-    static func image(for displayID: CGDirectDisplayID, maxPixel: Int = 400) async -> NSImage? {
+    static func image(for displayID: CGDirectDisplayID) async -> NSImage? {
         guard let screen = NSScreen.screen(for: displayID), let url = NSWorkspace.shared.desktopImageURL(for: screen) else {
             return nil
         }
         if let cached = cache[url] { return cached }
-        let image = await Task.detached(priority: .userInitiated) {
-            downsample(url: url, maxPixel: maxPixel)
-        }.value
+        let image = await Task.detached(priority: .userInitiated) { downsample(url: url) }.value
         if let image { cache[url] = image }
         return image
     }
 
-    nonisolated private static func downsample(url: URL, maxPixel: Int) -> NSImage? {
+    nonisolated private static func downsample(url: URL) -> NSImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+            kCGImageSourceThumbnailMaxPixelSize: 400
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil

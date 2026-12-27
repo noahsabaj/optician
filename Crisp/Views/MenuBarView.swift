@@ -12,11 +12,17 @@ struct MenuItemIcon: View {
     /// Optical size compensation: sparse glyphs read smaller than dense ones.
     var glyphSize: CGFloat = 13
 
+    static let size: CGFloat = 26
+    private static var inactiveGlyphs: [String: String] = [:]
+
     /// Colored chips keep the filled glyph; the inactive chip takes the outline twin when one exists.
     private var glyph: String {
         guard !active else { return systemName }
+        if let known = Self.inactiveGlyphs[systemName] { return known }
         let outline = systemName.replacingOccurrences(of: ".fill", with: "")
-        return NSImage(systemSymbolName: outline, accessibilityDescription: nil) != nil ? outline : systemName
+        let glyph = NSImage(systemSymbolName: outline, accessibilityDescription: nil) != nil ? outline : systemName
+        Self.inactiveGlyphs[systemName] = glyph
+        return glyph
     }
 
     var body: some View {
@@ -25,7 +31,7 @@ struct MenuItemIcon: View {
             .font(.system(size: glyphSize, weight: .regular))
             // Full label strength, not .secondary: color, not glyph dimness, marks inactive.
             .foregroundColor(active ? .white : .primary)
-            .frame(width: 26, height: 26)
+            .frame(width: Self.size, height: Self.size)
             .background(Circle().fill(active ? color : Color.primary.opacity(0.10)))
             // Decoration beside a text that says the same.
             .accessibilityHidden(true)
@@ -136,18 +142,99 @@ extension View {
     func rowButton(_ action: @escaping () -> Void) -> some View {
         accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction(.default, action)
     }
+
+    /// The whole row lights up under the pointer and takes the click. For a row with a control of its own;
+    /// put `rowButton` on its title.
+    func panelRowPress(guarded: Bool = true, _ action: @escaping () -> Void) -> some View {
+        modifier(PanelRowPress(guarded: guarded, action: action))
+    }
+
+    /// A row that is one button.
+    func panelRowButton(guarded: Bool = true, _ action: @escaping () -> Void) -> some View {
+        panelRowPress(guarded: guarded, action).rowButton(action)
+    }
+
+    /// The inset of every row of the panel.
+    func panelRowInset() -> some View {
+        padding(.horizontal, 12).padding(.vertical, 3)
+    }
+
+    /// Runs `action` once the screens have settled: one change posts several notifications.
+    func onScreensSettled(perform action: @escaping () -> Void) -> some View {
+        onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
+        ) { _ in action() }
+    }
 }
 
-extension View {
-    /// Pin scroll content to the top during expansion, or the offset re-anchors and content shifts up.
-    /// Role-scoped anchors are macOS 15+; the all-roles anchor on 14 is close enough.
-    @ViewBuilder func topAnchoredScroll() -> some View {
-        if #available(macOS 15.0, *) {
-            self.defaultScrollAnchor(.top, for: .sizeChanges)
-                .defaultScrollAnchor(.top, for: .initialOffset)
-        } else {
-            self.defaultScrollAnchor(.top)
+private struct PanelRowPress: ViewModifier {
+    let guarded: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .menuRowHover(isHovered && isEnabled)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !guarded || PanelOpenGuard.allowsActivation else { return }
+                action()
+            }
+            .onHover { isHovered = $0 }
+    }
+}
+
+extension Binding {
+    /// Whether the set holds `element`; on puts it in, off takes it out.
+    func contains<Element: Hashable & Sendable>(_ element: Element) -> Binding<Bool> where Value == Set<Element> {
+        Binding<Bool>(
+            get: { wrappedValue.contains(element) },
+            set: { isIn in if isIn { wrappedValue.insert(element) } else { wrappedValue.remove(element) } }
+        )
+    }
+}
+
+// MARK: - PanelRow
+
+/// A row of the panel: icon chip, title, and what belongs at the trailing edge.
+struct PanelRow<Title: View, Trailing: View>: View {
+    let icon: String
+    var color: Color = .blue
+    var active = false
+    @ViewBuilder let title: Title
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MenuItemIcon(systemName: icon, color: color, active: active)
+            title
+            Spacer()
+            trailing
         }
+        .panelRowInset()
+    }
+}
+
+extension PanelRow where Title == Text {
+    init(_ title: LocalizedStringKey, icon: String, color: Color = .blue, active: Bool = false,
+         @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.init(icon: icon, color: color, active: active, title: { Text(title).font(.body) }, trailing: trailing)
+    }
+}
+
+/// The chevron of a row that opens in place.
+struct DisclosureChevron: View {
+    let isExpanded: Bool
+    var size: CGFloat = 12
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: size, weight: .regular))
+            .foregroundColor(.secondary)
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            .accessibilityHidden(true)
     }
 }
 
@@ -210,7 +297,6 @@ struct ExpandableRow: View {
     let label: String
     var subtitle: String? = nil
     @Binding var isExpanded: Bool
-    @State private var isHovered = false
 
     /// Resolve the key through NSLocalizedString: Text(String) does not auto-localize.
     private var localizedLabel: String {
@@ -229,24 +315,12 @@ struct ExpandableRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .regular))
-                .foregroundColor(.secondary)
-                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                .accessibilityHidden(true)
+            DisclosureChevron(isExpanded: isExpanded)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
+        .panelRowInset()
         // Hover highlight only; the native "Other Networks" header stays flat when expanded (just the chevron
         // rotates).
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            toggle()
-        }
-        .onHover { isHovered = $0 }
-        .rowButton(toggle)
+        .panelRowButton(toggle)
         .accessibilityLabel(isExpanded ? "\(localizedLabel), expanded" : "\(localizedLabel), collapsed")
         .accessibilityValue(subtitle ?? "")
         .accessibilityHint("Click to expand or collapse this section")
@@ -275,11 +349,7 @@ struct SettingSwitchRow: View {
         if inForm {
             Toggle(label, isOn: $isOn).disabled(disabled)
         } else {
-            HStack {
-                MenuItemIcon(systemName: icon, color: color, active: isOn)
-                Text(label)
-                    .font(.body)
-                Spacer()
+            PanelRow(label, icon: icon, color: color, active: isOn) {
                 Toggle("", isOn: $isOn)
                     .toggleStyle(.switch)
                     .labelsHidden()
@@ -288,35 +358,43 @@ struct SettingSwitchRow: View {
             }
             // One named switch for VoiceOver, not a text and a switch with no name.
             .accessibilityElement(children: .combine)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 3)
         }
     }
 }
 
-/// Opens the Advanced Settings window (docs/DESIGN.md). An action, not a disclosure, so no chevron.
-private struct AdvancedSettingsRow: View {
-    let action: () -> Void
-    @State private var isHovered = false
+/// A switch of the panel whose label is the row's text, so VoiceOver reads one named switch. The caller adds
+/// the inset.
+struct PanelSwitch<Detail: View>: View {
+    let title: LocalizedStringKey
+    let icon: String
+    let color: Color
+    @Binding var isOn: Bool
+    /// Small text under the title.
+    @ViewBuilder let detail: Detail
+
+    init(_ title: LocalizedStringKey, icon: String, color: Color, isOn: Binding<Bool>,
+         @ViewBuilder detail: () -> Detail = { EmptyView() }) {
+        self.title = title
+        self.icon = icon
+        self.color = color
+        _isOn = isOn
+        self.detail = detail()
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            MenuItemIcon(systemName: "slider.horizontal.3", active: false)
-                .accessibilityHidden(true)
-            Text("Advanced Settings…")
-                .font(.body)
-            Spacer()
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 8) {
+                MenuItemIcon(systemName: icon, color: color, active: isOn)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.body)
+                    detail
+                }
+                Spacer()
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            action()
-        }
-        .onHover { isHovered = $0 }
-        .rowButton(action)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -331,14 +409,8 @@ struct SettingsView: View {
     let openAdvancedSettings: () -> Void
 
     private var physicalDisplays: [DisplayInfo] {
-        displayManager.displays.filter {
-            !VirtualDisplayService.shared.isVirtualDisplay($0.displayID)
-        }
+        displayManager.displays.physical
     }
-
-    /// Opt-in switch for brightness-key redirection, shown only while the keys can't work: the in-context
-    /// trigger for the trust prompt. On macOS 27.3 the grant takes steps in System Settings, shown under the
-    /// switch; a "Choose Apps" grant gets a warning (#365).
 
     var body: some View {
         // spacing 0: each row pads itself.
@@ -349,52 +421,25 @@ struct SettingsView: View {
 
             // Hidden unless more than one brightness slider exists.
             if physicalDisplays.count > 1 {
-                Toggle(isOn: Binding(
-                    get: { settings.showCombinedBrightness },
-                    set: { newValue in withAnimation(.panelResize) { settings.showCombinedBrightness = newValue } }
-                )) {
-                    HStack(spacing: 8) {
-                        MenuItemIcon(systemName: "sun.min.fill", color: .yellow, active: settings.showCombinedBrightness)
-                            .accessibilityHidden(true)
-                        Text("Show Combined Brightness")
-                            .font(.body)
-                        Spacer()
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityElement(children: .combine)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
+                PanelSwitch("Show Combined Brightness", icon: "sun.min.fill", color: .yellow,
+                            isOn: $settings.showCombinedBrightness.animation(.panelResize))
+                    .panelRowInset()
             }
 
             // Only where the combined volume slider can appear (volume sliders shown, two or more externals
             // with DDC volume).
             if settings.showVolumeSliders,
                physicalDisplays.filter({ !$0.isBuiltin && $0.volumeSupported }).count > 1 {
-                Toggle(isOn: Binding(
-                    get: { settings.showCombinedVolume },
-                    set: { newValue in withAnimation(.panelResize) { settings.showCombinedVolume = newValue } }
-                )) {
-                    HStack(spacing: 8) {
-                        MenuItemIcon(systemName: "hifispeaker.2.fill", color: .blue, active: settings.showCombinedVolume)
-                            .accessibilityHidden(true)
-                        Text("Show Combined Volume")
-                            .font(.body)
-                        Spacer()
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityElement(children: .combine)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
+                PanelSwitch("Show Combined Volume", icon: "hifispeaker.2.fill", color: .blue,
+                            isOn: $settings.showCombinedVolume.animation(.panelResize))
+                    .panelRowInset()
             }
 
             // With full access the keys are set up in Advanced Settings > Keyboard, volume keys included.
             if keyAccess != .full { BrightnessKeyRow(inForm: false) }
 
-            AdvancedSettingsRow(action: openAdvancedSettings)
+            // An action, not a disclosure, so no chevron (docs/DESIGN.md).
+            PanelRow("Advanced Settings…", icon: "slider.horizontal.3").panelRowButton(openAdvancedSettings)
 
             SectionDivider()
 
@@ -422,7 +467,6 @@ struct DisplayRowView: View {
     @ObservedObject private var settings = SettingsService.shared
     @ObservedObject private var toggleService = PhysicalDisplayToggleService.shared
     @ObservedObject private var errors = ConnectionErrors.shared
-    @State private var isHovered: Bool = false
     @State private var busy = false
 
     let isExpanded: Bool
@@ -437,13 +481,7 @@ struct DisplayRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             row
-            if let msg = errors.messages[display.displayUUID] {
-                Text(msg)
-                    .font(.caption)
-                    .foregroundColor(.red)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 4)
-            }
+            RowError(text: errors.messages[display.displayUUID], inset: 14)
         }
     }
 
@@ -472,23 +510,12 @@ struct DisplayRowView: View {
             if showsSwitch {
                 connectionSwitch.hidden()
             } else {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(.secondary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .accessibilityHidden(true)
+                DisclosureChevron(isExpanded: isExpanded)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
-        // .contentShape after the padding, so the clickable area matches the highlight.
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            onToggleExpand()
-        }
-        .menuRowHover(isHovered)
-        .onHover { isHovered = $0 }
+        .panelRowPress(onToggleExpand)
         .contextMenu {
             Button {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings") {

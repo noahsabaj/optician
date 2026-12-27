@@ -1,5 +1,35 @@
 import CoreGraphics
 
+/// Screens scaled to fit a canvas and centred on it, their arrangement kept.
+struct ArrangementLayout {
+    let scale: CGFloat
+    /// In the order of the screens.
+    let rects: [CGRect]
+
+    /// Nil without screens, or when they have no size. `fill` is the part of the room they take.
+    init?(screens: [CGRect], canvas: CGSize, padding: CGFloat, fill: CGFloat = 1) {
+        guard let first = screens.first else { return nil }
+        let all = screens.reduce(first) { $0.union($1) }
+        guard all.width > 0, all.height > 0 else { return nil }
+        let room = CGRect(origin: .zero, size: canvas).insetBy(dx: padding, dy: padding)
+        let scale = min(room.width / all.width, room.height / all.height) * fill
+        let origin = CGPoint(x: room.midX - all.width * scale / 2, y: room.midY - all.height * scale / 2)
+        self.scale = scale
+        rects = screens.map {
+            CGRect(x: origin.x + ($0.minX - all.minX) * scale, y: origin.y + ($0.minY - all.minY) * scale,
+                   width: $0.width * scale, height: $0.height * scale)
+        }
+    }
+}
+
+extension CGRect {
+    /// Shares area with `other`; touching is not enough.
+    func overlaps(_ other: CGRect) -> Bool {
+        let shared = intersection(other)
+        return shared.width > 0 && shared.height > 0
+    }
+}
+
 /// Snapping for a display dragged in Arrange Displays. Rects are in global display
 /// coordinates (origin top left, y down).
 enum ArrangementSnap {
@@ -58,11 +88,7 @@ enum ArrangementSnap {
             + (abs(center) <= centerThreshold ? [center] : [])
         if let shift = candidates.min(by: { abs($0) < abs($1) }) {
             let slid = sideBySide ? r.offsetBy(dx: 0, dy: shift) : r.offsetBy(dx: shift, dy: 0)
-            let overlaps = others.contains { o in
-                let shared = o.intersection(slid)
-                return shared.width > 0 && shared.height > 0
-            }
-            if !overlaps { r = slid }
+            if !others.contains(where: { $0.overlaps(slid) }) { r = slid }
         }
 
         let centered = sideBySide ? abs(partner.midY - r.midY) <= 0.5 : abs(partner.midX - r.midX) <= 0.5

@@ -1,47 +1,19 @@
 import SwiftUI
 
-/// Displays the "Set as Main Display" control inside DisplayDetailView.
-/// Shows a status row when this display is already main, or a tappable button otherwise.
+/// A status row when this display is already the main one, else the row that makes it that.
 struct MainDisplayView: View {
     @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @State private var errorMessage: String?
-    @State private var isHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if display.isMain {
-                HStack {
-                    MenuItemIcon(systemName: "m.circle.fill", color: .blue)
-                    Text("Current Main Display")
-                        .font(.body)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
+                PanelRow("Current Main Display", icon: "m.circle.fill", active: true)
             } else {
-                HStack {
-                    MenuItemIcon(systemName: "m.circle.fill", color: .blue, active: false)
-                    Text("Set as Main Display")
-                        .font(.body)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
-                .menuRowHover(isHovered)
-                .onHover { isHovered = $0 }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: setAsMain)
-                .rowButton(setAsMain)
+                PanelRow("Set as Main Display", icon: "m.circle.fill").panelRowButton(setAsMain)
             }
-
-            if let msg = errorMessage {
-                Text(msg)
-                    .font(.caption)
-                    .foregroundColor(.red)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 4)
-            }
+            RowError(text: errorMessage)
         }
     }
 
@@ -51,10 +23,7 @@ struct MainDisplayView: View {
                 display.displayID,
                 among: displayManager.displays
             )
-            if !success {
-                errorMessage = String(localized: "Failed to set main display")
-                clearErrorLater { [shown = errorMessage] in if errorMessage == shown { errorMessage = nil } }
-            }
+            if !success { showError(String(localized: "Failed to set main display"), in: $errorMessage) }
         }
     }
 }

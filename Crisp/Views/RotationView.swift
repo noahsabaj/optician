@@ -35,10 +35,8 @@ final class RotationController: ObservableObject {
             reload()
             pending = nil
             guard !ok else { return }
-            withAnimation { errorMessage = String(localized: "Unable to rotate to \(rotation.label), please try again") }
-            clearErrorLater { [shown = self.errorMessage] in
-                if self.errorMessage == shown { withAnimation { self.errorMessage = nil } }
-            }
+            showError(String(localized: "Unable to rotate to \(rotation.label), please try again"),
+                      in: Binding(self, \.errorMessage), animation: .default)
         }
     }
 }
@@ -79,18 +77,7 @@ struct RotationListBlock: View {
                     }
                 }
                 if let msg = controller.errorMessage {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption2)
-                            .foregroundColor(.red)
-                        Text(msg)
-                            .font(.caption2)
-                            .foregroundColor(.red)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .transition(.opacity)
+                    NoticeLine(symbol: "exclamationmark.triangle.fill", text: msg, color: .red)
                 }
             }
         }

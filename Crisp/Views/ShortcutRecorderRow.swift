@@ -8,21 +8,19 @@ private let recorderLog = Logger("hotkey")
 /// keyDown monitor captures the next valid combo, Esc cancels. All hotkeys are suspended while recording.
 /// Settings commits at once; the preset form holds the value until Save.
 struct ShortcutRecorderRow: View {
-    let label: String
+    let label: LocalizedStringResource
     @Binding var shortcut: KeyboardShortcut?
-    var leadingInset: CGFloat = 0
     var horizontalPadding: CGFloat = 12
     /// False in the Advanced Settings window, where a panel close must not cancel a recording.
     var stopsOnPanelClose = true
     @State private var isRecording = false
     @State private var monitor: Any? = nil
-    @State private var isHovered = false
     /// Identity for the takeover notification, so this row ignores its own post (see startRecording).
     @State private var rowID = UUID()
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(LocalizedStringKey(label))
+            Text(label)
                 .font(.body)
                 // The name, not the row: Remove Shortcut stays its own element.
                 .rowButton(toggleRecording)
@@ -51,15 +49,8 @@ struct ShortcutRecorderRow: View {
             }
         }
         .padding(.horizontal, horizontalPadding)
-        .padding(.leading, leadingInset)
         .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            toggleRecording()
-        }
-        .onHover { isHovered = $0 }
+        .panelRowPress(toggleRecording)
         .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidClose)) { _ in
             // The panel resigns key on close; an in-flight recording can't finish.
             if stopsOnPanelClose { stopRecording() }
@@ -104,12 +95,12 @@ struct ShortcutRecorderRow: View {
             }
             return nil
         }
-        recorderLog.info("recording started: \(label, privacy: .public)")
+        recorderLog.info("recording started: \(label.key, privacy: .public)")
     }
 
     private func stopRecording() {
         guard monitor != nil else { return }
-        recorderLog.info("recording stopped: \(label, privacy: .public)")
+        recorderLog.info("recording stopped: \(label.key, privacy: .public)")
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         isRecording = false

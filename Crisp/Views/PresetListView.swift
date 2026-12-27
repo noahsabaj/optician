@@ -35,13 +35,9 @@ struct PresetListView: View {
     // Accordion: one editor open at a time (docs/DESIGN.md).
     @State private var activeEditor: PresetEditor?
 
-    private var userPresets: [DisplayPreset] {
-        presetService.presets
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(userPresets) { preset in
+            ForEach(presetService.presets) { preset in
                 PresetRow(
                     preset: preset,
                     isCurrentMatch: presetService.activePresetID == preset.id,
@@ -106,9 +102,7 @@ struct PresetRow: View {
                 rowContent
                     .transition(.opacity)
                 if let failure {
-                    Text(failure)
-                        .font(.caption)
-                        .foregroundColor(.red)
+                    ErrorText(text: failure)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
@@ -136,10 +130,10 @@ struct PresetRow: View {
     private var rowContent: some View {
         HStack(spacing: 8) {
             if showSpinner {
-                // Same footprint as MenuItemIcon (26pt chip), or the row height dips and the panel resizes.
+                // Same footprint as MenuItemIcon, or the row height dips and the panel resizes.
                 ProgressView()
                     .scaleEffect(0.7)
-                    .frame(width: 26, height: 26)
+                    .frame(width: MenuItemIcon.size, height: MenuItemIcon.size)
             } else {
                 MenuItemIcon(systemName: preset.icon, color: preset.chipColor)
             }

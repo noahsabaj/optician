@@ -72,4 +72,28 @@ final class ArrangementSnapTests: XCTestCase {
         XCTAssertNil(result.centerGuide)
         XCTAssertEqual(result.rect, below)
     }
+
+    // MARK: layout on a canvas
+
+    func testLayoutKeepsTheArrangementAndCentersIt() throws {
+        let left = CGRect(x: -1000, y: 500, width: 1000, height: 1000)
+        let right = CGRect(x: 0, y: 0, width: 3000, height: 2000)
+        let layout = try XCTUnwrap(ArrangementLayout(
+            screens: [left, right], canvas: CGSize(width: 420, height: 220), padding: 10, fill: 0.5))
+        XCTAssertEqual(layout.scale, 0.05)
+        XCTAssertEqual(layout.rects, [CGRect(x: 110, y: 85, width: 50, height: 50), CGRect(x: 160, y: 60, width: 150, height: 100)])
+    }
+
+    func testThereIsNoLayoutWithoutASize() {
+        let canvas = CGSize(width: 400, height: 200)
+        XCTAssertNil(ArrangementLayout(screens: [], canvas: canvas, padding: 0))
+        XCTAssertNil(ArrangementLayout(screens: [CGRect(x: 10, y: 0, width: 0, height: 0)], canvas: canvas, padding: 0))
+    }
+
+    func testTouchingScreensDoNotOverlap() {
+        let screen = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertFalse(screen.overlaps(screen.offsetBy(dx: 100, dy: 0)))
+        XCTAssertFalse(screen.overlaps(screen.offsetBy(dx: 0, dy: 300)))
+        XCTAssertTrue(screen.overlaps(screen.offsetBy(dx: 99, dy: -99)))
+    }
 }

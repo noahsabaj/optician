@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // The three tabs of the Advanced Settings window. A setting goes here when Crisp works fully without it
@@ -13,7 +14,7 @@ struct AdvancedGeneralTab: View {
     @State private var cliInstalled = CrispctlInstaller.isInstalled
 
     private var physicalDisplays: [DisplayInfo] {
-        displayManager.displays.filter { !VirtualDisplayService.shared.isVirtualDisplay($0.displayID) }
+        displayManager.displays.physical
     }
 
     private var showsCombinedVolume: Bool {
@@ -92,8 +93,8 @@ struct AdvancedGeneralTab: View {
                         )
                         .accessibilityLabel("Absolute brightness ratio")
                         .accessibilityValue("\(ratioPercent)%")
-                        Text("From each panel's rated nits. HDR monitors report their HDR peak, "
-                             + "so lower this if the built-in runs too bright")
+                        // swiftlint:disable:next line_length - localized literal, splitting would change its catalog key
+                        Text("From each panel's rated nits. HDR monitors report their HDR peak, so lower this if the built-in runs too bright")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -153,8 +154,7 @@ struct AdvancedGeneralTab: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)  // the window's scroll view scrolls; this one took the wheel
+        .settingsForm()
         .onAppear {
             cliInstalled = CrispctlInstaller.isInstalled
             settings.launchAtLogin = LaunchService.shared.isEnabled  // may change in System Settings
@@ -197,17 +197,8 @@ struct AdvancedKeyboardTab: View {
                         Text("Selected displays only").tag(VolumeKeyTarget.selected)
                     }
                     if settings.volumeKeyTarget == .selected {
-                        ForEach(volumeDisplays) { display in
-                            Toggle(display.name, isOn: Binding(
-                                get: { settings.volumeKeySelectedDisplayUUIDs.contains(display.displayUUID) },
-                                set: { isOn in
-                                    if isOn {
-                                        settings.volumeKeySelectedDisplayUUIDs.insert(display.displayUUID)
-                                    } else {
-                                        settings.volumeKeySelectedDisplayUUIDs.remove(display.displayUUID)
-                                    }
-                                }
-                            ))
+                        ForEach(volumeDisplays) {
+                            Toggle($0.name, isOn: $settings.volumeKeySelectedDisplayUUIDs.contains($0.displayUUID))
                         }
                     }
                 } else if keyAccess == .limited {
@@ -239,7 +230,7 @@ struct AdvancedKeyboardTab: View {
                         )
                     )
                     if splitPermissions && (requesting || keyAccess == .pending) {
-                        KeyPermissionSteps(inForm: true)
+                        KeyPermissionSteps()
                     }
                 }
             }
@@ -251,11 +242,11 @@ struct AdvancedKeyboardTab: View {
             } header: {
                 Text("Display Shortcuts")
             } footer: {
-                displayToggle.canToggleBuiltin
-                    ? caption(Text("Toggle HiDPI switches the display under the pointer between HiDPI and the same size without it.")
-                        + Text(verbatim: " ")
-                        + Text("Toggle Built-in Display turns the built-in display off or back on while another display is active."))
-                    : caption(Text("Toggle HiDPI switches the display under the pointer between HiDPI and the same size without it."))
+                let hiDPI = Text("Toggle HiDPI switches the display under the pointer between HiDPI and the same size without it.")
+                caption(displayToggle.canToggleBuiltin
+                    ? hiDPI + Text(verbatim: " ")
+                        + Text("Toggle Built-in Display turns the built-in display off or back on while another display is active.")
+                    : hiDPI)
             }
             Section {
                 recorder("Brightness Up", .brightnessUp)
@@ -276,17 +267,15 @@ struct AdvancedKeyboardTab: View {
                 caption(Text("They work like the volume keys, for the selected sound output, and need the same access as the brightness keys."))
             }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)  // the window's scroll view scrolls; this one took the wheel
-        .onAppear {
-            keyAccess = BrightnessKeyService.shared.access
-            requesting = BrightnessKeyService.shared.asked
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            keyAccess = BrightnessKeyService.shared.access
-            requesting = BrightnessKeyService.shared.asked
-        }
+        .settingsForm()
+        .onAppear(perform: readKeyAccess)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in readKeyAccess() }
         .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
+    }
+
+    private func readKeyAccess() {
+        keyAccess = BrightnessKeyService.shared.access
+        requesting = BrightnessKeyService.shared.asked
     }
 
     @ViewBuilder private var brightnessTargets: some View {
@@ -294,17 +283,8 @@ struct AdvancedKeyboardTab: View {
             ForEach(BrightnessKeyTarget.allCases, id: \.self) { Text(targetName($0)).tag($0) }
         }
         if settings.brightnessKeyTarget == .selected {
-            ForEach(displayManager.displays) { display in
-                Toggle(display.name, isOn: Binding(
-                    get: { settings.brightnessKeySelectedDisplayUUIDs.contains(display.displayUUID) },
-                    set: { isOn in
-                        if isOn {
-                            settings.brightnessKeySelectedDisplayUUIDs.insert(display.displayUUID)
-                        } else {
-                            settings.brightnessKeySelectedDisplayUUIDs.remove(display.displayUUID)
-                        }
-                    }
-                ))
+            ForEach(displayManager.displays) {
+                Toggle($0.name, isOn: $settings.brightnessKeySelectedDisplayUUIDs.contains($0.displayUUID))
             }
         }
     }
@@ -318,7 +298,7 @@ struct AdvancedKeyboardTab: View {
     }
 
     /// Commits at once: store, take the combo off whatever held it, re-register.
-    private func recorder(_ label: String, _ action: ShortcutSettings.Action) -> some View {
+    private func recorder(_ label: LocalizedStringResource, _ action: ShortcutSettings.Action) -> some View {
         ShortcutRecorderRow(
             label: label,
             shortcut: Binding(
@@ -418,6 +398,7 @@ private struct DisplayPicture: View {
     }
 
     var body: some View {
+        let size = size
         VStack(spacing: 6) {
             VStack(spacing: 0) {
                 Group {
@@ -481,7 +462,8 @@ func advancedSettingsDisplays(_ displays: [DisplayInfo]) -> [DisplayInfo] {
 /// preset, the volume slider, and settings that belong with a panel control (Smooth
 /// Scaling with the resolution slider, Image Adjustment).
 private struct AdvancedDisplayPage: View {
-    @ObservedObject var display: DisplayInfo
+    // Not observed: brightness and volume publish on every step, and would rebuild every menu here with them.
+    let display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @StateObject private var modes: DisplayModeController
     @StateObject private var color: DisplayProfileController
@@ -493,6 +475,8 @@ private struct AdvancedDisplayPage: View {
     /// Bumped on every display reconfiguration (an HDR flip fires one): macOS offers "Automatically adjust
     /// brightness" on an HDR external only while HDR is on.
     @State private var screenChanges = 0
+    /// Bumped when the display changes in a way this page shows.
+    @State private var displayChanges = 0
 
     init(display: DisplayInfo, displayManager: DisplayManager) {
         self.display = display
@@ -502,7 +486,8 @@ private struct AdvancedDisplayPage: View {
     }
 
     var body: some View {
-        Form {
+        _ = displayChanges
+        return Form {
             Section {
                 resolutionPicker
                 if let group = modes.currentGroup, group.hasMultipleRates {
@@ -520,9 +505,7 @@ private struct AdvancedDisplayPage: View {
                     .disabled(rotation.pending != nil)
                 }
                 NotchView(controller: modes, inForm: true)
-                if let message = modes.errorMessage ?? rotation.errorMessage ?? errorText {
-                    Text(message).font(.caption).foregroundStyle(.secondary)
-                }
+                ErrorText(text: modes.errorMessage ?? rotation.errorMessage ?? errorText)
             }
             Section("Color") {
                 if !color.presetName.isEmpty {
@@ -544,7 +527,7 @@ private struct AdvancedDisplayPage: View {
                             if ColorProfileService.shared.setProfile(profile, for: display.displayID) {
                                 profilePath = path
                             } else {
-                                showError(String(localized: "Failed to apply. Please try again."))
+                                showError(String(localized: "Failed to apply. Please try again."), in: $errorText)
                             }
                         }
                     )) {
@@ -614,18 +597,21 @@ private struct AdvancedDisplayPage: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)  // the window's scroll view scrolls; this one took the wheel
+        .settingsForm()
         .onAppear {
             color.reload()
             rotation.reload()
         }
+        .onScreensSettled { screenChanges += 1 }
         .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-        ) { _ in
-            screenChanges += 1
-        }
+            Publishers.Merge3(
+                display.$isMain.dropFirst().map { _ in },
+                display.$ddcOff.dropFirst().map { _ in },
+                display.$volumeSupported.dropFirst().map { _ in }
+            )
+            .merge(with: NotificationCenter.default.publisher(for: BrightnessService.routeChanged).map { _ in })
+            .receive(on: RunLoop.main)  // the new value is in place only after it is published
+        ) { displayChanges += 1 }
     }
 
     private var resolutionPicker: some View {
@@ -655,7 +641,7 @@ private struct AdvancedDisplayPage: View {
     private func makeMain() {
         Task { @MainActor in
             if !(await ArrangementService.shared.setAsMainDisplay(display.displayID, among: displayManager.displays)) {
-                showError(String(localized: "Failed to set main display"))
+                showError(String(localized: "Failed to set main display"), in: $errorText)
             }
         }
     }
@@ -665,14 +651,9 @@ private struct AdvancedDisplayPage: View {
         Task { @MainActor in
             let result = await PhysicalDisplayToggleService.shared.disconnect(display)
             displayManager.refreshDisplays()
-            if case .failure(let err) = result { showError(err.description) }
+            if case .failure(let err) = result { showError(err.description, in: $errorText) }
             busy = false
         }
-    }
-
-    private func showError(_ text: String) {
-        errorText = text
-        clearErrorLater { [shown = errorText] in if errorText == shown { errorText = nil } }
     }
 }
 
@@ -748,10 +729,16 @@ private struct AdvancedInputPicker: View {
             pending = false
             displayManager.refreshDisplays()
             if case .failure(let error) = result {
-                message = error.description
-                clearErrorLater { [shown = message] in if message == shown { message = nil } }
+                showError(error.description, in: $message)
             }
         }
+    }
+}
+
+extension View {
+    /// The form of a settings tab. The window's scroll view scrolls: this one took the wheel.
+    func settingsForm() -> some View {
+        formStyle(.grouped).scrollDisabled(true)
     }
 }
 
@@ -797,7 +784,7 @@ private struct DitheringToggle: View {
     }
 }
 
-private struct CenteredToggle: View {
+struct CenteredToggle: View {
     let title: LocalizedStringKey
     let detail: Text
     @Binding var isOn: Bool

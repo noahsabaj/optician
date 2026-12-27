@@ -15,22 +15,10 @@ struct BrightnessKeyRow: View {
 
     var body: some View {
         if inForm {
-            CenteredRow(title: "Brightness Keys", detail: status) {
-                // VoiceOver needs the press action spelled out here (see CenteredToggle).
-                Toggle("Brightness Keys", isOn: isOn).labelsHidden().accessibilityAction { isOn.wrappedValue.toggle() }
-            }
+            CenteredToggle(title: "Brightness Keys", detail: status, isOn: isOn)
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: isOn) {
-                    HStack(spacing: 8) {
-                        MenuItemIcon(systemName: "keyboard", color: .accentColor, active: remap.isOn).accessibilityHidden(true)
-                        Text("Brightness Keys").font(.body)
-                        Spacer()
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityElement(children: .combine)
+                PanelSwitch("Brightness Keys", icon: "keyboard", color: .accentColor, isOn: isOn)
                 status
                     .font(.caption)
                     .foregroundColor(.secondary)

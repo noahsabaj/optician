@@ -8,7 +8,6 @@ struct VirtualDisplayView: View {
     let openManager: () -> Void
     @State private var activatingID: UUID?
     @State private var activateError: String?
-    @State private var manageHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,30 +21,8 @@ struct VirtualDisplayView: View {
                     }
                 )
             }
-            if let activateError {
-                Text(activateError)
-                    .font(.caption)
-                    .foregroundColor(.red)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 4)
-            }
-            HStack(spacing: 8) {
-                MenuItemIcon(systemName: "gearshape", active: false)
-                    .accessibilityHidden(true)
-                Text("Manage Virtual Displays…")
-                    .font(.body)
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 3)
-            .menuRowHover(manageHovered)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard PanelOpenGuard.allowsActivation else { return }
-                openManager()
-            }
-            .onHover { manageHovered = $0 }
-            .rowButton(openManager)
+            RowError(text: activateError)
+            PanelRow("Manage Virtual Displays…", icon: "gearshape").panelRowButton(openManager)
         }
     }
 
@@ -56,10 +33,7 @@ struct VirtualDisplayView: View {
         Task { @MainActor in
             let ok = await service.create(config: config)
             activatingID = nil
-            if !ok {
-                activateError = String(localized: "Failed to activate virtual display. Please try again.")
-                clearErrorLater { [shown = activateError] in if activateError == shown { activateError = nil } }
-            }
+            if !ok { showError(String(localized: "Failed to activate virtual display. Please try again."), in: $activateError) }
         }
     }
 }
@@ -71,9 +45,7 @@ private struct VirtualDisplaySwitchRow: View {
     let setOn: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            MenuItemIcon(systemName: "display.2", color: .blue, active: isOn)
-                .accessibilityHidden(true)
+        PanelRow(icon: "display.2", active: isOn) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(config.name)
                     .font(.body)
@@ -82,7 +54,7 @@ private struct VirtualDisplaySwitchRow: View {
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
-            Spacer()
+        } trailing: {
             if isBusy {
                 ProgressView().controlSize(.small)
             } else {
@@ -93,8 +65,6 @@ private struct VirtualDisplaySwitchRow: View {
                     .accessibilityLabel(config.name)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
     }
 }
 
@@ -120,6 +90,10 @@ struct AdvancedVirtualDisplaysTab: View {
         ("2360×1640 (iPad Air)", 2360, 1640),
         ("2048×1536 (iPad 4:3)", 2048, 1536)
     ]
+
+    static func sizeIndex(of config: VirtualDisplayService.VirtualDisplayConfig) -> Int? {
+        sizes.firstIndex { $0.width == config.width && $0.height == config.height }
+    }
 
     var body: some View {
         let selected = service.configs.first(where: { $0.id == selection }) ?? service.configs.first
@@ -153,21 +127,19 @@ struct AdvancedVirtualDisplaysTab: View {
                         .disabled(selected == nil)
                         .accessibilityLabel("Delete")
                     Spacer()
-                    if let errorText {
-                        Text(errorText).font(.caption).foregroundStyle(.red)
-                    }
+                    ErrorText(text: errorText)
                 }
                 .buttonStyle(.borderless)
             }
             .padding([.horizontal, .top], 20)
             .padding(.bottom, selected == nil ? 20 : 0)  // the editor's form has its own margin
             if let selected {
-                VirtualDisplayEditor(config: selected, onError: showError).id(selected.id)
+                VirtualDisplayEditor(config: selected, onError: show).id(selected.id)
             }
         }
         .frame(maxWidth: .infinity)  // the window sets the width, scroll bar included
         .sheet(item: $newConfig) { config in
-            VirtualDisplayEditor(config: config, onError: showError, onCreate: create)
+            VirtualDisplayEditor(config: config, onError: show, onCreate: create)
                 .frame(width: 440)
         }
         .alert("Confirm Deletion", isPresented: $confirmDelete) {
@@ -197,42 +169,49 @@ struct AdvancedVirtualDisplaysTab: View {
             selection = config.id
             return true
         }
-        showError(String(localized: "Failed to create virtual display. Please try again."))
+        show(String(localized: "Failed to create virtual display. Please try again."))
         return false
     }
 
-    private func showError(_ text: String) {
-        errorText = text
-        clearErrorLater { [shown = errorText] in if errorText == shown { errorText = nil } }
-    }
+    private func show(_ error: String) { showError(error, in: $errorText) }
 }
 
 /// One virtual display's settings. Saved (`onCreate` nil): changes apply at once. New (`onCreate` set, in a
 /// sheet): nothing happens until Create.
 private struct VirtualDisplayEditor: View {
-    /// The saved display as the service has it now; the fields below are the editor's working copy.
-    let config: VirtualDisplayService.VirtualDisplayConfig
+    typealias Config = VirtualDisplayService.VirtualDisplayConfig
+
+    /// The editor's working copy; the name and a custom size as typed.
+    private struct Fields {
+        var draft: Config
+        var name: String
+        var custom: Bool
+        var width: String
+        var height: String
+
+        @MainActor
+        init(_ config: Config) {
+            draft = config
+            name = config.name
+            custom = AdvancedVirtualDisplaysTab.sizeIndex(of: config) == nil
+            width = String(config.width)
+            height = String(config.height)
+        }
+    }
+
+    /// The saved display as the service has it now.
+    let config: Config
     let onError: (String) -> Void
-    let onCreate: ((VirtualDisplayService.VirtualDisplayConfig) async -> Bool)?
+    let onCreate: ((Config) async -> Bool)?
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: VirtualDisplayService.VirtualDisplayConfig
-    @State private var name: String
-    @State private var custom: Bool
-    @State private var customWidth: String
-    @State private var customHeight: String
+    @State private var fields: Fields
     @State private var isCreating = false
 
-    init(config: VirtualDisplayService.VirtualDisplayConfig, onError: @escaping (String) -> Void,
-         onCreate: ((VirtualDisplayService.VirtualDisplayConfig) async -> Bool)? = nil) {
+    init(config: Config, onError: @escaping (String) -> Void, onCreate: ((Config) async -> Bool)? = nil) {
         self.config = config
         self.onError = onError
         self.onCreate = onCreate
-        _draft = State(initialValue: config)
-        _name = State(initialValue: config.name)
-        let isPreset = AdvancedVirtualDisplaysTab.sizes.contains { $0.width == config.width && $0.height == config.height }
-        _custom = State(initialValue: !isPreset)
-        _customWidth = State(initialValue: String(config.width))
-        _customHeight = State(initialValue: String(config.height))
+        _fields = State(initialValue: Fields(config))
     }
 
     private var isNew: Bool { onCreate != nil }
@@ -242,7 +221,7 @@ private struct VirtualDisplayEditor: View {
             // A sheet sizes to the form's minimum (near zero for a grouped form), so give it a height with
             // its buttons under the form.
             VStack(spacing: 0) {
-                form.frame(height: custom ? 236 : 200)
+                form.frame(height: fields.custom ? 236 : 200)
                 HStack {
                     Spacer()
                     if isCreating { ProgressView().controlSize(.small) }
@@ -250,7 +229,7 @@ private struct VirtualDisplayEditor: View {
                         .keyboardShortcut(.cancelAction)
                     Button("Create") { create() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(isCreating || (custom && customSize == nil))
+                        .disabled(isCreating || (fields.custom && customSize == nil))
                 }
                 .padding([.horizontal, .bottom], 20)
             }
@@ -258,19 +237,13 @@ private struct VirtualDisplayEditor: View {
             // Leaving the editor keeps a typed custom size, as Return would; a deleted display has nothing
             // left to save.
             form.onDisappear {
-                guard VirtualDisplayService.shared.configs.contains(where: { $0.id == draft.id }) else { return }
-                commitName()
-                if custom { commitCustomSize() }
+                guard VirtualDisplayService.shared.configs.contains(where: { $0.id == config.id }) else { return }
+                commitTyped()
             }
             // A change from outside the editor (crispctl): take it, or the next edit here writes the old
             // copy back over it. The editor's own saves already match.
             .onChange(of: config) { _, saved in
-                guard saved != draft else { return }
-                draft = saved
-                name = saved.name
-                custom = !AdvancedVirtualDisplaysTab.sizes.contains { $0.width == saved.width && $0.height == saved.height }
-                customWidth = String(saved.width)
-                customHeight = String(saved.height)
+                if saved != fields.draft { fields = Fields(saved) }
             }
         }
     }
@@ -278,15 +251,13 @@ private struct VirtualDisplayEditor: View {
     private var form: some View {
         Form {
             Section {
-                TextField("Name", text: $name)
+                TextField("Name", text: $fields.name)
                     .onSubmit { commitName() }
                 Picker("Resolution", selection: Binding(
-                    get: { custom ? -1 : sizeIndex },
+                    get: { fields.custom ? -1 : AdvancedVirtualDisplaysTab.sizeIndex(of: fields.draft) ?? -1 },
                     set: { index in
-                        if index < 0 {
-                            custom = true
-                        } else {
-                            custom = false
+                        fields.custom = index < 0
+                        if index >= 0 {
                             let size = AdvancedVirtualDisplaysTab.sizes[index]
                             save { $0.width = size.width; $0.height = size.height }
                         }
@@ -297,12 +268,12 @@ private struct VirtualDisplayEditor: View {
                     }
                     Text("Custom…").tag(-1)
                 }
-                if custom {
+                if fields.custom {
                     LabeledContent("Custom…") {
                         HStack(spacing: 6) {
-                            TextField("Width", text: $customWidth).frame(width: 64)
+                            TextField("Width", text: $fields.width).frame(width: 64)
                             Text(verbatim: "×").foregroundStyle(.secondary)
-                            TextField("Height", text: $customHeight).frame(width: 64)
+                            TextField("Height", text: $fields.height).frame(width: 64)
                         }
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
@@ -310,44 +281,40 @@ private struct VirtualDisplayEditor: View {
                     }
                 }
                 Picker("Refresh Rate", selection: Binding(
-                    get: { draft.refreshRate },
+                    get: { fields.draft.refreshRate },
                     set: { rate in save { $0.refreshRate = rate } }
                 )) {
                     ForEach(rateOptions, id: \.self) { Text(verbatim: RefreshRateFormat.label($0)).tag($0) }
                 }
                 // The 2x mode needs an even width and height.
                 Toggle("Start in HiDPI", isOn: Binding(
-                    get: { draft.startsHiDPI == true },
+                    get: { fields.draft.startsHiDPI == true },
                     set: { on in save { $0.startsHiDPI = on } }
                 ))
-                .disabled(!draft.width.isMultiple(of: 2) || !draft.height.isMultiple(of: 2))
+                .disabled(!fields.draft.width.isMultiple(of: 2) || !fields.draft.height.isMultiple(of: 2))
                 Toggle("Create at launch", isOn: Binding(
-                    get: { draft.autoCreate },
+                    get: { fields.draft.autoCreate },
                     set: { on in save { $0.autoCreate = on } }
                 ))
             }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)  // the window's scroll view scrolls; the sheet's form is sized to fit
-    }
-
-    private var sizeIndex: Int {
-        AdvancedVirtualDisplaysTab.sizes.firstIndex { $0.width == draft.width && $0.height == draft.height } ?? -1
+        .settingsForm()  // the sheet's form is sized to fit
     }
 
     private var rateOptions: [Double] {
         let options = VirtualDisplayService.refreshRateOptions
-        return options.contains(draft.refreshRate) ? options : (options + [draft.refreshRate]).sorted()
+        let rate = fields.draft.refreshRate
+        return options.contains(rate) ? options : (options + [rate]).sorted()
     }
 
     private var customSize: (width: Int, height: Int)? {
-        guard let width = Int(customWidth), let height = Int(customHeight),
+        guard let width = Int(fields.width), let height = Int(fields.height),
               CrispControlModel.virtualWidths.contains(width), CrispControlModel.virtualHeights.contains(height) else { return nil }
         return (width, height)
     }
 
     private func commitName() {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let trimmed = fields.name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         save { $0.name = trimmed }
     }
@@ -358,11 +325,16 @@ private struct VirtualDisplayEditor: View {
         save { $0.width = size.width; $0.height = size.height }
     }
 
-    private func save(_ change: (inout VirtualDisplayService.VirtualDisplayConfig) -> Void) {
-        var updated = draft
+    private func commitTyped() {
+        commitName()
+        if fields.custom { commitCustomSize() }
+    }
+
+    private func save(_ change: (inout Config) -> Void) {
+        var updated = fields.draft
         change(&updated)
-        guard updated != draft else { return }
-        draft = updated
+        guard updated != fields.draft else { return }
+        fields.draft = updated
         guard !isNew else { return }
         Task { @MainActor in
             if !(await VirtualDisplayService.shared.updateConfig(updated)) {
@@ -373,11 +345,10 @@ private struct VirtualDisplayEditor: View {
 
     private func create() {
         guard let onCreate, !isCreating else { return }
-        commitName()
-        if custom { commitCustomSize() }
+        commitTyped()
         isCreating = true
         Task { @MainActor in
-            let ok = await onCreate(draft)
+            let ok = await onCreate(fields.draft)
             isCreating = false
             if ok { dismiss() }
         }

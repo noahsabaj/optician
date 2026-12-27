@@ -44,14 +44,9 @@ final class DisplayColorModeController: ObservableObject {
             let outcome = await DisplayColorModeService.shared.tryMode(mode, for: display)
             isApplying = false
             reload()
-            if outcome == .failed { showError() }
+            guard outcome == .failed else { return }
+            showError(String(localized: "Unable to switch color mode. Please try again."), in: Binding(self, \.errorMessage))
         }
-    }
-
-    private func showError() {
-        let message = String(localized: "Unable to switch color mode. Please try again.")
-        errorMessage = message
-        clearErrorLater { if self.errorMessage == message { self.errorMessage = nil } }
     }
 }
 

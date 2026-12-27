@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// The macOS 27.3 steps for the brightness and volume keys (#365), in the panel and in Advanced Settings.
+/// The macOS 27.3 steps for the brightness and volume keys (#365), in Advanced Settings.
 struct KeyPermissionSteps: View {
-    let inForm: Bool
-
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("To finish in System Settings:")
@@ -14,7 +12,7 @@ struct KeyPermissionSteps: View {
             Button("Open System Settings") { BrightnessKeyService.openSettings() }
                 .padding(.top, 2)
         }
-        .font(inForm ? .subheadline : .caption)
+        .font(.subheadline)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

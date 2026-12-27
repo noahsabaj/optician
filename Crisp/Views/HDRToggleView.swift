@@ -23,12 +23,7 @@ struct HDRToggleView: View {
             .onAppear { resyncFromLiveState() }
             // HDR can change outside Crisp (System Settings, auto-boost teardown) while the panel is open;
             // every flip fires a reconfiguration, so re-read.
-            .onReceive(
-                NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-                    .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-            ) { _ in
-                resyncFromLiveState()
-            }
+            .onScreensSettled(perform: resyncFromLiveState)
         }
     }
 
