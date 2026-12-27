@@ -155,7 +155,8 @@ extension CrispControlCLIModel {
             """),
         Entry("display mode get <display>", .getMode, "Read a display's mode",
               "The current size, refresh rate and whether it is HiDPI."),
-        Entry("display mode set <display> <width>x<height> [--refresh <hz>|variable] [--hidpi on|off]", .setMode, "Set a display's resolution and refresh rate", """
+        Entry("display mode set <display> <width>x<height> [--refresh <hz>|variable] [--hidpi on|off]", .setMode,
+              "Set a display's resolution and refresh rate", """
             The same as choosing a row in the Resolution list. Without --hidpi the
             display's default mode is used at its own size, and at another size the
             HiDPI mode when there is one. Without --refresh the current rate stays when
@@ -167,7 +168,8 @@ extension CrispControlCLIModel {
         Entry("volume get <display>", .getVolume, "Read a monitor's volume",
               "The volume in percent, for a monitor that shows the Volume slider in the menu."),
         Entry("volume set <display> <percent>", .setVolume, "Set a monitor's volume",
-              "0 to 100, the same as the Volume slider in the menu. It goes to the monitor's own speakers over DDC.", read: word { $0.value = Double($1); return $0.value.map((0...100).contains) == true }),
+              "0 to 100, the same as the Volume slider in the menu. It goes to the monitor's own speakers over DDC.",
+              read: word { $0.value = Double($1); return $0.value.map((0...100).contains) == true }),
         Entry("volume mute <display> on|off", .setMute, "Mute or unmute a monitor", """
             Mute sets the volume to 0 and remembers the level; off puts that level back.
             Asking for the state it is already in succeeds and changes nothing.

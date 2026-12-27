@@ -47,9 +47,10 @@ extension CrispControlModel {
         presets: [CrispControlPreset] = [], virtualDisplays: [CrispControlVirtualDisplay] = [],
         rotation: (UInt32) -> Int? = { _ in nil }, modes: (UInt32) -> [CrispControlResolution]? = { _ in nil }
     ) -> CrispControlResult {
-        handle(try? JSONDecoder().decode(CrispControlRequest.self, from: Data(json.utf8)), displays: displays, hdrState: hdrState, hdrMutationUUID: hdrMutationUUID,
-               brightnessBoostState: brightnessBoostState, presets: presets, imageAdjustment: imageAdjustment,
-               virtualDisplays: virtualDisplays, rotation: rotation, modes: modes)
+        handle(try? JSONDecoder().decode(CrispControlRequest.self, from: Data(json.utf8)), displays: displays,
+               hdrState: hdrState, hdrMutationUUID: hdrMutationUUID, brightnessBoostState: brightnessBoostState,
+               presets: presets, imageAdjustment: imageAdjustment, virtualDisplays: virtualDisplays,
+               rotation: rotation, modes: modes)
     }
 }
 

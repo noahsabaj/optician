@@ -674,12 +674,12 @@ enum CrispControlCLIModel {
         }
     }
 
+    /// Reads the words after the display, preset or virtual display into the request; false when they don't fit.
+    typealias Reader = @Sendable (inout CrispControlRequest, [String]) -> Bool
+
     /// One command: how it is typed, the request it makes, a one-line summary and its help page. The parser,
     /// the help and the usage messages all come from this, so they can't drift.
     struct Entry: Equatable, Sendable {
-        /// Reads the words after the display, preset or virtual display into the request; false when they don't fit.
-        typealias Reader = @Sendable (inout CrispControlRequest, [String]) -> Bool
-
         let usage: String
         let command: CrispControlRequest.Command
         let summary: String
@@ -708,7 +708,7 @@ enum CrispControlCLIModel {
     }
 
     /// Exactly one more word.
-    static func word(_ read: @escaping @Sendable (inout CrispControlRequest, String) -> Bool) -> Entry.Reader {
+    static func word(_ read: @escaping @Sendable (inout CrispControlRequest, String) -> Bool) -> Reader {
         { $1.count == 1 && read(&$0, $1[0]) }
     }
     static let onOff = ["on": true, "off": false]

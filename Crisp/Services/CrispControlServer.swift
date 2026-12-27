@@ -149,7 +149,9 @@ final class CrispControlServer {
             imageAdjustment: { id in managedDisplays.withID(id).map { Self.listed(Self.savedImage(of: $0), of: $0) } },
             virtualDisplays: VirtualDisplayService.shared.configs.map(Self.listed),
             rotation: { id in
-                managedDisplays.withID(id).flatMap { ResolutionService.shared.canRotate($0) ? DisplayRotation.current(of: id).rawValue : nil }
+                managedDisplays.withID(id).flatMap {
+                    ResolutionService.shared.canRotate($0) ? DisplayRotation.current(of: id).rawValue : nil
+                }
             },
             modes: { id in
                 managedDisplays.withID(id).map { display in
