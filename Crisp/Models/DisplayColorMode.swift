@@ -12,9 +12,7 @@ struct DisplayColorMode: Identifiable, Equatable, Sendable {
     /// macOS lists each format twice at a rate with variable refresh, once fixed and once VRR.
     var isVRR = false
 
-    var bitDepthLabel: String {
-        String(format: NSLocalizedString("%d-bit", comment: "Display color mode bit depth"), bitDepth)
-    }
+    var bitDepthLabel: String { DisplayLinkFormat.label(bitDepth: bitDepth) }
 
     /// The format names the row: on one timing the rows differ mostly by encoding and range.
     var title: String {
@@ -22,22 +20,19 @@ struct DisplayColorMode: Identifiable, Equatable, Sendable {
         return format.isEmpty ? bitDepthLabel : format.joined(separator: ", ")
     }
 
-    var colorEncoding: String {
-        if colorMode.contains("444") { return "YCbCr 4:4:4" }
-        if colorMode.contains("422") { return "YCbCr 4:2:2" }
-        if colorMode.contains("420") { return "YCbCr 4:2:0" }
-        if colorMode.localizedCaseInsensitiveContains("YCbCr") { return "YCbCr" }
-        if colorMode.localizedCaseInsensitiveContains("RGB") { return "RGB" }
-        return colorMode
+    private var isYCbCr: Bool { colorMode.localizedCaseInsensitiveContains("YCbCr") }
+
+    /// The numbers first: an HDR name can have them without "YCbCr". nil for a plain YCbCr and an unknown name.
+    private var encoding: LinkEncoding? {
+        if let sampled = LinkEncoding.allCases.dropFirst().first(where: { colorMode.contains($0.word) }) { return sampled }
+        return !isYCbCr && colorMode.localizedCaseInsensitiveContains(LinkEncoding.rgb.word) ? .rgb : nil
     }
 
+    var colorEncoding: String { encoding?.label ?? (isYCbCr ? "YCbCr" : colorMode) }
+
     var rangeLabel: String? {
-        if colorMode.localizedCaseInsensitiveContains("FullRange") {
-            return String(localized: "Full Range")
-        }
-        if colorMode.localizedCaseInsensitiveContains("LimitedRange") {
-            return String(localized: "Limited Range")
-        }
+        if colorMode.localizedCaseInsensitiveContains("FullRange") { return DisplayLinkFormat.label(fullRange: true) }
+        if colorMode.localizedCaseInsensitiveContains("LimitedRange") { return DisplayLinkFormat.label(fullRange: false) }
         return nil
     }
 
@@ -66,9 +61,8 @@ struct DisplayColorMode: Identifiable, Equatable, Sendable {
     /// List order: RGB, then YCbCr least to most subsampled, highest bit depth first, full range before
     /// limited.
     static func menuOrder(_ a: DisplayColorMode, _ b: DisplayColorMode) -> Bool {
-        let rank = ["RGB": 0, "YCbCr 4:4:4": 1, "YCbCr 4:2:2": 2, "YCbCr 4:2:0": 3, "YCbCr": 4]
-        let ra = rank[a.colorEncoding] ?? 5, rb = rank[b.colorEncoding] ?? 5
-        if ra != rb { return ra < rb }
+        let rank = { (m: DisplayColorMode) in m.encoding?.rawValue ?? (m.isYCbCr ? 4 : 5) }
+        if rank(a) != rank(b) { return rank(a) < rank(b) }
         if a.bitDepth != b.bitDepth { return a.bitDepth > b.bitDepth }
         let full = { (m: DisplayColorMode) in m.colorMode.localizedCaseInsensitiveContains("FullRange") }
         return full(a) && !full(b)
