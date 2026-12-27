@@ -25,7 +25,14 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func show(tab: String? = nil) {
-        if window == nil { window = makeWindow() }
+        var tab = tab
+        if window == nil {
+            // Read first: making the window selects its first tab, which becomes the saved one. And selected
+            // after: the tab controller has no tabs to look through before its view is loaded.
+            let savedTab = UserDefaults.standard.string(forKey: AdvancedSettingsTabs.lastTabKey)
+            window = makeWindow()
+            tab = tab ?? savedTab
+        }
         if let tab { tabs?.select(tab) }
         // A Dock icon and Cmd-Tab entry while open (Didrik, 2026-11-18): an accessory app's window
         // behind other apps could not be found again.
@@ -40,7 +47,6 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
     }
 
     private func makeWindow() -> NSWindow {
-        let savedTab = UserDefaults.standard.string(forKey: AdvancedSettingsTabs.lastTabKey)
         let tabs = AdvancedSettingsTabs()
         tabs.tabStyle = .toolbar
         // No resize animation (Didrik, 2026-11-19): the tab controller animated only a tab's first
@@ -63,8 +69,6 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
                 if !show, shown { tabs.removeTabViewItem(displaysTab) }
             }
         }
-
-        if let savedTab { tabs.select(savedTab) }
 
         let window = AdvancedSettingsWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
