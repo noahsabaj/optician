@@ -493,9 +493,11 @@ final class BrightnessService: @unchecked Sendable {
                 self.ddcOperationGeneration.isLatestRequest(target.token, for: displayID)
                     && self.pumps[displayID]?.pending == nil
             }
-            if settle {
-                self.setSoftwareBrightness(CombinedBrightnessMath.gammaShare(ofDDC: target.percent), for: displayID)
-            }
+            let share = CombinedBrightnessMath.gammaShare(ofDDC: target.percent)
+            // Mostly the preview left nothing: the table is the identity, and no image adjustment owns it.
+            let isSettled = share == 100 && self.currentSoftwareBrightness(for: displayID) == 1
+                && !GammaService.shared.hasActiveAdjustment(for: displayID)
+            if settle, !isSettled { self.setSoftwareBrightness(share, for: displayID) }
             self.pumpDDCWrite(for: displayID, topology: target.token)
         }
     }
