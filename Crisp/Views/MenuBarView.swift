@@ -178,6 +178,11 @@ extension View {
         padding(.horizontal, 12).padding(.vertical, 3)
     }
 
+    /// The inset of a line in a list under a row.
+    func panelListInset() -> some View {
+        padding(.leading, 24).padding(.trailing, 12).padding(.vertical, 3)
+    }
+
     /// Runs `action` once the screens have settled: one change posts several notifications.
     func onScreensSettled(perform action: @escaping () -> Void) -> some View {
         onReceive(screensSettled) { _ in action() }
@@ -489,7 +494,6 @@ struct DisplayRowView: View {
     @ObservedObject private var settings = SettingsService.shared
     @ObservedObject private var toggleService = PhysicalDisplayToggleService.shared
     @ObservedObject private var errors = ConnectionErrors.shared
-    @State private var busy = false
 
     let isExpanded: Bool
     let onToggleExpand: () -> Void
@@ -515,14 +519,16 @@ struct DisplayRowView: View {
     }
 
     private var row: some View {
-        HStack {
+        let subtitle = display.currentDisplayMode.map { Self.subtitle($0, in: display.availableModes) }
+        let showsSwitch = showsSwitch
+        return HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(display.name)
                     .fontWeight(.semibold)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if let mode = display.currentDisplayMode {
-                    Text(Self.subtitle(mode, in: display.availableModes))
+                if let subtitle {
+                    Text(subtitle)
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -559,7 +565,7 @@ struct DisplayRowView: View {
         .rowButton(onToggleExpand)
         .disclosureLabel(String(localized: "Display: \(display.name)") + (display.isMain ? String(localized: ", main display") : ""),
                          isExpanded: isExpanded)
-        .accessibilityValue(display.currentDisplayMode.map { Self.subtitle($0, in: display.availableModes) } ?? "")
+        .accessibilityValue(subtitle ?? "")
         .accessibilityHint("Click to expand the control panel")
         // Laid over the row so the row's tap and VoiceOver label don't reach the switch.
         .overlay(alignment: .trailing) {
@@ -568,24 +574,8 @@ struct DisplayRowView: View {
     }
 
     private var connectionSwitch: some View {
-        Toggle(isOn: Binding(get: { !busy }, set: { if !$0 { disconnect() } })) {
-            Text(verbatim: display.name)
-        }
-        .labelsHidden()
-        .toggleStyle(.switch)
-        .controlSize(.regular)
-        .disabled(busy)
-    }
-
-    private func disconnect() {
-        guard PanelOpenGuard.allowsActivation, !busy else { return }
-        busy = true
-        errors.clear(display.displayUUID)
-        Task { @MainActor in
-            if case .failure(let err) = await displayManager.disconnect(display) {
-                errors.show(err.description, for: display.displayUUID)
-            }
-            busy = false
+        ConnectionSwitch(name: display.name, uuid: display.displayUUID, isConnected: true) {
+            await displayManager.disconnect(display)
         }
     }
 }

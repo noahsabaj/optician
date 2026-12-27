@@ -2,36 +2,59 @@ import SwiftUI
 
 // The expanded per-display detail, split into canvas blocks (docs/panel-resize.md).
 
-/// Per-display preset / color-profile names, shared by the header row and body list (separate blocks);
-/// created per display on block list rebuild.
+/// A display's reference preset and color profile, for the card's rows (created on block list rebuild) and for
+/// Advanced Settings.
 @MainActor
 final class DisplayProfileController: ObservableObject {
     let display: DisplayInfo
-    @Published var presetName: String = ""
-    @Published var presets: [DisplayPresetService.Preset] = []
-    @Published var activePresetIndex: Int?
-    @Published var activeProfileName: String = ""
+    @Published private(set) var presets: [DisplayPresetService.Preset] = []
+    @Published private(set) var activePresetIndex: Int?
+    @Published private(set) var activeProfileName = ""
+    @Published private(set) var profiles: [ICCProfile] = []
+    @Published private(set) var profilePath: URL?
+    @Published private(set) var isLoadingProfiles = false
+    @Published private(set) var errorMessage: String?
 
     init(display: DisplayInfo) {
         self.display = display
     }
 
+    /// Empty on a display without presets, which has a color profile to choose instead.
+    var presetName: String { presets.first { $0.index == activePresetIndex }?.name ?? "" }
+
     func reload() {
-        activeProfileName = ColorProfileService.shared.currentColorSpaceName(for: display.displayID)
-        let svc = DisplayPresetService.shared
+        refreshActiveProfileName()
         // Never call MonitorPanel's KVC getters from a SwiftUI body: they can spin the run loop and crash
         // AttributeGraph mid-update. Cache a snapshot.
-        let newPresets = svc.presets(for: display.displayID)
-        let newActiveIndex = svc.activePresetIndex(for: display.displayID)
-        presets = newPresets
-        activePresetIndex = newActiveIndex
-        presetName = newActiveIndex.flatMap { idx in
-            newPresets.first(where: { $0.index == idx })?.name
-        } ?? ""
+        presets = DisplayPresetService.shared.presets(for: display.displayID)
+        activePresetIndex = DisplayPresetService.shared.activePresetIndex(for: display.displayID)
     }
 
     func refreshActiveProfileName() {
         activeProfileName = ColorProfileService.shared.currentColorSpaceName(for: display.displayID)
+    }
+
+    /// The spinner shows on the first load only; a later one just moves the checkmark.
+    func loadProfiles() async {
+        isLoadingProfiles = profiles.isEmpty
+        (profiles, profilePath) = await ColorProfileService.shared.profiles(for: display)
+        isLoadingProfiles = false
+    }
+
+    func select(presetIndex: Int) {
+        guard presetIndex != activePresetIndex,
+              DisplayPresetService.shared.setActivePreset(index: presetIndex, for: display.displayID) else { return }
+        activePresetIndex = presetIndex
+    }
+
+    func select(_ profile: ICCProfile) {
+        guard profile.path != profilePath else { return }
+        errorMessage = nil
+        guard ColorProfileService.shared.setProfile(profile, for: display.displayID) else {
+            return showError(String(localized: "Failed to apply. Please try again."), in: Binding(self, \.errorMessage))
+        }
+        profilePath = profile.path
+        activeProfileName = profile.name
     }
 }
 
@@ -41,37 +64,21 @@ struct ProfileHeadBlock: View {
     @ObservedObject var state: PanelSectionState
 
     var body: some View {
-        Group {
-            if !controller.presetName.isEmpty {
-                ExpandableRow(
-                    icon: "camera.filters",
-                    iconActive: false,
-                    label: "Preset",
-                    subtitle: controller.presetName,
-                    isExpanded: state.openBinding(\.profileOpenIDs, controller.display.displayID)
-                )
-            } else {
-                ExpandableRow(
-                    icon: "paintpalette.fill",
-                    iconActive: false,
-                    label: "Color Profile",
-                    subtitle: controller.activeProfileName,
-                    isExpanded: state.openBinding(\.profileOpenIDs, controller.display.displayID)
-                )
-            }
-        }
+        let preset = controller.presetName
+        ExpandableRow(
+            icon: preset.isEmpty ? "paintpalette.fill" : "camera.filters",
+            iconActive: false,
+            label: preset.isEmpty ? "Color Profile" : "Preset",
+            subtitle: preset.isEmpty ? controller.activeProfileName : preset,
+            isExpanded: state.openBinding(\.profileOpenIDs, controller.display.displayID)
+        )
         .task { controller.reload() }
-        // Re-read on panel open and on screen reconfiguration (debounced: mode switches emit bursts): System
-        // Settings, HDR switches and presets (#226) change the profile outside this view.
+        // Re-read on panel open and on screen reconfiguration: System Settings, HDR switches and presets (#226)
+        // change the profile outside this view.
         .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in
             controller.reload()
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-        ) { _ in
-            controller.refreshActiveProfileName()
-        }
+        .onScreensSettled(perform: controller.refreshActiveProfileName)
     }
 }
 
@@ -82,7 +89,7 @@ struct ProfileBodyBlock: View {
         if !controller.presetName.isEmpty {
             DisplayPresetView(controller: controller)
         } else {
-            ColorProfileView(display: controller.display, activeProfileName: $controller.activeProfileName)
+            ColorProfileView(controller: controller)
         }
     }
 }

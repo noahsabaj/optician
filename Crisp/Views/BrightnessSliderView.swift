@@ -61,22 +61,31 @@ private struct HoldRepeatButtonStyle: ButtonStyle {
     }
 }
 
+/// One click on a sun button.
+private let brightnessStep = 10.0
+
+/// Observes one display's level so a slider follows the real per-frame fade. Zero-sized.
+struct LevelProbe: View {
+    @ObservedObject var display: DisplayInfo
+    let level: KeyPath<DisplayInfo, Double>
+    let onChange: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: display[keyPath: level]) { _, _ in onChange() }
+    }
+}
+
 struct BrightnessSliderView: View {
     @ObservedObject var display: DisplayInfo
-    var compact: Bool = false  // Compact mode: hides the mode label row (used for top-level inline sliders)
     /// Advanced Settings: never the mode row, not even with the debug switch.
     var inForm = false
     @State private var localBrightness: Double = 50
-    @State private var isDragging: Bool = false
+    @State private var press = SliderPress()
     @State private var ddcStatus: Bool? = nil  // nil=unknown, true=DDC, false=Software
     /// The monitor had hardware control and stopped answering (BrightnessControlRoute.Row.lostHardware).
     @State private var lostHardware = false
-    // Click vs drag: defer the first change of an editing session. A click gives one change (glide on
-    // release); a drag gives a stream (write live).
-    @State private var dragConfirmed: Bool = false
-    @State private var deferredFirstChange: Bool = false
-    // While a click's fade runs, hold the thumb at the target instead of snapping back through the fade.
-    @State private var clickGliding: Bool = false
 
     /// Debug switch: `defaults write com.crisp.app crisp.showBrightnessControlMode -bool true` (relaunch)
     /// shows the mode row on every slider. No Settings row on purpose.
@@ -84,63 +93,26 @@ struct BrightnessSliderView: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            if !inForm, !compact || Self.showControlMode {
-            HStack(spacing: 4) {
-                Spacer()
-                if display.hasNativeBrightness {
-                    Circle()
-                        .fill(Color.blue)
-                        .frame(width: 5, height: 5)
-                        .accessibilityHidden(true)
-                    Text("System")
-                        .font(.caption2)
-                        .foregroundColor(.blue)
-                } else if let status = ddcStatus {
-                    Circle()
-                        .fill(status ? Color.green : Color.orange)
-                        .frame(width: 5, height: 5)
-                        .accessibilityHidden(true)
-                    Text(status ? "DDC" : "Software")
-                        .font(.caption2)
-                        .foregroundColor(status ? .green : .orange)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 2)
-            .accessibilityLabel(
-                display.hasNativeBrightness
-                    ? "Brightness control mode: System"
-                    : (ddcStatus == true
-                        ? "Brightness control mode: DDC hardware"
-                        : "Brightness control mode: Software emulation")
-            )
-            }
+            if !inForm, Self.showControlMode { modeRow }
 
             HStack(spacing: 8) {
                 BrightnessStepButton(systemName: "sun.min.fill") { step(-brightnessStep) }
 
                 Slider(value: $localBrightness, in: 0...display.maxBrightness) { editing in
                     if editing {
-                        isDragging = true
-                        dragConfirmed = false
-                        deferredFirstChange = false
-                    } else {
-                        isDragging = false
-                        if !dragConfirmed {
-                            // A click glides to the target instead of jumping, like keys and presets; hold
-                            // the thumb until it lands.
-                            // Measured: see docs/ui-notes.md (BrightnessSliderView: click-glide fade)
-                            clickGliding = true
-                            BrightnessService.shared.setBrightnessSmooth(localBrightness, for: display, duration: 0.2)
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 600_000_000)  // fallback release
-                                clickGliding = false
-                                updateDDCStatus()
-                            }
-                        } else {
-                            BrightnessService.shared.setBrightness(localBrightness, for: display)
+                        press.began()
+                    } else if press.ended() {
+                        // A click glides to the target instead of jumping, like keys and presets.
+                        // Measured: see docs/ui-notes.md (BrightnessSliderView: click-glide fade)
+                        BrightnessService.shared.setBrightnessSmooth(localBrightness, for: display, duration: 0.2)
+                        Task { @MainActor in
+                            try? await Task.sleep(for: SliderPress.glideLimit)
+                            press.glideEnded()
                             updateDDCStatus()
                         }
+                    } else {
+                        BrightnessService.shared.setBrightness(localBrightness, for: display)
+                        updateDDCStatus()
                     }
                 }
                 .modifier(BoostTintModifier(progress: localBrightness > 100.5 ? 1 : 0))
@@ -168,13 +140,7 @@ struct BrightnessSliderView: View {
                 .accessibilityLabel("Display brightness")
                 .accessibilityValue("\(Int(localBrightness))%")
                 .onChange(of: localBrightness) { _, newValue in
-                    guard isDragging else { return }
-                    if !dragConfirmed {
-                        // Defer the first change so a click can glide; the second confirms a drag.
-                        if !deferredFirstChange { deferredFirstChange = true; return }
-                        dragConfirmed = true
-                    }
-                    BrightnessService.shared.setBrightness(newValue, for: display)
+                    if press.changed() { BrightnessService.shared.setBrightness(newValue, for: display) }
                 }
 
                 BrightnessStepButton(systemName: "sun.max.fill") { step(brightnessStep) }
@@ -209,16 +175,44 @@ struct BrightnessSliderView: View {
             updateDDCStatus()
         }
         .onChange(of: display.brightness) { _, newValue in
-            if clickGliding {
-                if abs(newValue - localBrightness) < 0.75 { clickGliding = false }
-                return
-            }
             // External change (fade, keys, another app): NSSlider doesn't interpolate, so track every fade
             // step with a low threshold.
-            if !isDragging && abs(newValue - localBrightness) >= 0.1 {
+            if press.follows(newValue, thumb: localBrightness), abs(newValue - localBrightness) >= 0.1 {
                 localBrightness = newValue
             }
         }
+    }
+
+    private var modeRow: some View {
+        HStack(spacing: 4) {
+            Spacer()
+            if display.hasNativeBrightness {
+                Circle()
+                    .fill(Color.blue)
+                    .frame(width: 5, height: 5)
+                    .accessibilityHidden(true)
+                Text("System")
+                    .font(.caption2)
+                    .foregroundColor(.blue)
+            } else if let status = ddcStatus {
+                Circle()
+                    .fill(status ? Color.green : Color.orange)
+                    .frame(width: 5, height: 5)
+                    .accessibilityHidden(true)
+                Text(status ? "DDC" : "Software")
+                    .font(.caption2)
+                    .foregroundColor(status ? .green : .orange)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 2)
+        .accessibilityLabel(
+            display.hasNativeBrightness
+                ? "Brightness control mode: System"
+                : (ddcStatus == true
+                    ? "Brightness control mode: DDC hardware"
+                    : "Brightness control mode: Software emulation")
+        )
     }
 
     /// Animates the tint accent -> boost yellow past 100: .tint doesn't interpolate, so progress is the
@@ -260,8 +254,6 @@ struct BrightnessSliderView: View {
         ddcStatus = BrightnessService.shared.isDDCAvailable(for: display.displayID)
     }
 
-    private var brightnessStep: Double { 10.0 }
-
     private func step(_ delta: Double) {
         let target = max(0, min(display.maxBrightness, display.brightness + delta))
         // The fade updates display.brightness per frame; localBrightness follows through the onChange sync.
@@ -289,10 +281,7 @@ struct CombinedBrightnessView: View {
     let displays: [DisplayInfo]
     @ObservedObject private var settings = SettingsService.shared
     @State private var combinedBrightness: Double = 50
-    @State private var isDragging: Bool = false
-    @State private var dragConfirmed: Bool = false
-    @State private var deferredFirstChange: Bool = false
-    @State private var clickGliding: Bool = false
+    @State private var press = SliderPress()
 
     private var averageBrightness: Double {
         BrightnessService.shared.combinedControlValue(for: displays)
@@ -316,27 +305,19 @@ struct CombinedBrightnessView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                BrightnessStepButton(systemName: "sun.min.fill") { stepAll(-10.0) }
+                BrightnessStepButton(systemName: "sun.min.fill") { stepAll(-brightnessStep) }
 
                 Slider(value: $combinedBrightness, in: 0...100) { editing in
                     if editing {
-                        isDragging = true
-                        dragConfirmed = false
-                        deferredFirstChange = false
-                    } else {
-                        isDragging = false
-                        if !dragConfirmed {
-                            // Same click-glide as the per-display slider; hold the handle until the fades
-                            // land.
-                            clickGliding = true
-                            applySmooth(combinedBrightness, to: displays)
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 600_000_000)  // fallback release
-                                clickGliding = false
-                            }
-                        } else {
-                            Task { await applyNow(combinedBrightness) }
+                        press.began()
+                    } else if press.ended() {
+                        applySmooth(combinedBrightness, to: displays)
+                        Task { @MainActor in
+                            try? await Task.sleep(for: SliderPress.glideLimit)
+                            press.glideEnded()
                         }
+                    } else {
+                        Task { await applyNow(combinedBrightness) }
                     }
                 }
                 .tint(Color.accentColor)
@@ -344,15 +325,10 @@ struct CombinedBrightnessView: View {
                 .accessibilityLabel("Combined brightness")
                 .accessibilityValue("\(Int(combinedBrightness))%")
                 .onChange(of: combinedBrightness) { _, newValue in
-                    guard isDragging else { return }
-                    if !dragConfirmed {
-                        if !deferredFirstChange { deferredFirstChange = true; return }
-                        dragConfirmed = true
-                    }
-                    Task { await applyNow(newValue) }
+                    if press.changed() { Task { await applyNow(newValue) } }
                 }
 
-                BrightnessStepButton(systemName: "sun.max.fill") { stepAll(10.0) }
+                BrightnessStepButton(systemName: "sun.max.fill") { stepAll(brightnessStep) }
             }
             .padding(.horizontal, 12)
         }
@@ -360,20 +336,17 @@ struct CombinedBrightnessView: View {
         .background {
             // Mirrors the displays' real brightness so the handle glides in sync; skipped while dragging.
             ForEach(displays) { display in
-                BrightnessProbe(display: display) {
-                    if clickGliding {
-                        if abs(averageBrightness - combinedBrightness) < 0.75 { clickGliding = false }
-                        return
-                    }
-                    if !isDragging { combinedBrightness = averageBrightness }
+                LevelProbe(display: display, level: \.brightness) {
+                    let average = averageBrightness
+                    if press.follows(average, thumb: combinedBrightness) { combinedBrightness = average }
                 }
             }
         }
         .onChange(of: settings.matchBrightnessByLuminance) { _, _ in
-            if !isDragging { combinedBrightness = averageBrightness }
+            if !press.isDragging { combinedBrightness = averageBrightness }
         }
         .onChange(of: settings.combinedBuiltinBrightnessFactor) { _, _ in
-            guard !isDragging else { return }
+            guard !press.isDragging else { return }
             combinedBrightness = averageBrightness
             applySmooth(combinedBrightness, to: displays.filter(\.isBuiltin))
         }
@@ -383,25 +356,13 @@ struct CombinedBrightnessView: View {
         .onReceive(NotificationCenter.default.publisher(for: BrightnessService.routeChanged)) { _ in
             // A fallback latch, HDR, or a Brightness Control click changes the readback curve without moving
             // any brightness, so the probe sync would keep the old handle position.
-            if !isDragging { combinedBrightness = averageBrightness }
+            if !press.isDragging { combinedBrightness = averageBrightness }
         }
     }
 
     private func stepAll(_ delta: Double) {
         let target = max(0, min(100, combinedBrightness + delta))
-        // Handle follows the displays via BrightnessProbe rather than running its own ramp.
+        // Handle follows the displays via LevelProbe rather than running its own ramp.
         applySmooth(target, to: displays)
-    }
-}
-
-/// Observes one display's brightness so the combined slider follows the real per-frame fade. Zero-sized.
-private struct BrightnessProbe: View {
-    @ObservedObject var display: DisplayInfo
-    let onChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: display.brightness) { _, _ in onChange() }
     }
 }

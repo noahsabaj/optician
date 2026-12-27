@@ -12,9 +12,7 @@ struct AutoBrightnessView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                MenuItemIcon(systemName: "sun.and.horizon.fill", color: .orange, active: service.isEnabled)
-                    .accessibilityHidden(true)
+            PanelRow(icon: "sun.and.horizon.fill", color: .orange, active: service.isEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Auto Brightness")
                         .font(.body)
@@ -22,11 +20,8 @@ struct AutoBrightnessView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { service.isEnabled },
-                    set: { newValue in withAnimation(.panelResize) { service.isEnabled = newValue } }
-                ))
+            } trailing: {
+                Toggle("", isOn: $service.isEnabled.animation(.panelResize))
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .controlSize(.small)
@@ -36,8 +31,6 @@ struct AutoBrightnessView: View {
                     // text).
                     .accessibilityValue(service.isEnabled ? "Syncing with built-in display brightness" : "Off")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 3)
 
             // Relative vs absolute mapping, revealed with the panel spring while tracking is on.
             HStack(spacing: 6) {

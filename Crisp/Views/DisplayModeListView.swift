@@ -15,7 +15,6 @@ final class DisplayModeController: ObservableObject {
     @Published var errorMessage: String?
     /// Set when a smooth-scaling soft-reconnect couldn't happen; does not auto-clear.
     @Published var reconnectHint: String?
-    @Published var sliderIndex: Double = 0
     @Published var smoothBusy: Bool = false
     @Published var smoothOn: Bool = false
     @Published var smoothWouldPrompt: Bool = true
@@ -26,6 +25,7 @@ final class DisplayModeController: ObservableObject {
     private static var queued: [CGDirectDisplayID: (run: () -> Void, cancel: () -> Void)] = [:]
     private var cachedGroups: [ResolutionGroup]?
     private var cachedSliderModes: [DisplayMode]?
+    private var cachedSmoothModesPresent: Bool?
     /// Panel's adaptive-sync floor (48 on a 48-180Hz panel), for the Variable row label.
     private lazy var vrrMinimumRate: Int? = VariableRefreshRange.minimumRate(
         vendorNumber: display.vendorNumber, modelNumber: display.modelNumber)
@@ -43,6 +43,7 @@ final class DisplayModeController: ObservableObject {
             .sink { [weak self] _ in
                 self?.cachedGroups = nil
                 self?.cachedSliderModes = nil
+                self?.cachedSmoothModesPresent = nil
                 self?.objectWillChange.send()
             }
     }
@@ -67,19 +68,14 @@ final class DisplayModeController: ObservableObject {
                 )
         }
 
-        var grouped: [String: [DisplayMode]] = [:]
-        for mode in base {
-            let key = "\(mode.width)x\(mode.height)_\(mode.isHiDPI)"
-            grouped[key, default: []].append(mode)
-        }
-
+        struct Key: Hashable { let size: ModeSize, isHiDPI: Bool }
         // "(low resolution)" only when a same-size HiDPI mode exists; "(Default)" only on externals (the
         // built-in's native 1x mode is not macOS's default).
-        let hiDPISizes = Set(base.filter { $0.isHiDPI }.map { "\($0.width)x\($0.height)" })
+        let hiDPISizes = Set(base.lazy.filter { $0.isHiDPI }.map(\.size))
         // A HiDPI size with no non-HiDPI twin is an injected smooth-scaling step.
-        let lodpiSizes = Set(base.filter { !$0.isHiDPI }.map { "\($0.width)x\($0.height)" })
+        let lodpiSizes = Set(base.lazy.filter { !$0.isHiDPI }.map(\.size))
 
-        let mapped = grouped.map { (_, modes) -> ResolutionGroup in
+        let mapped = Dictionary(grouping: base) { Key(size: $0.size, isHiDPI: $0.isHiDPI) }.values.map { modes -> ResolutionGroup in
             let sorted = modes.sorted {
                 if $0.refreshRate != $1.refreshRate { return $0.refreshRate > $1.refreshRate }
                 return $0.isVariableRefresh && !$1.isVariableRefresh
@@ -92,7 +88,7 @@ final class DisplayModeController: ObservableObject {
             }
             let w = visible[0].width, h = visible[0].height, hidpi = visible[0].isHiDPI
             let isDefault = !display.isBuiltin && !hidpi && w == nativeW && h == nativeH
-            let isLowResolution = !hidpi && !isDefault && hiDPISizes.contains("\(w)x\(h)")
+            let isLowResolution = !hidpi && !isDefault && hiDPISizes.contains(visible[0].size)
             return ResolutionGroup(
                 width: w,
                 height: h,
@@ -105,7 +101,7 @@ final class DisplayModeController: ObservableObject {
 
         // ponytail: count > 8 is the "smooth scaling is on" signal (it injects ~80 twinless).
         let denseLadderActive = mapped.filter {
-            $0.isHiDPI && !lodpiSizes.contains("\($0.width)x\($0.height)")
+            $0.isHiDPI && !lodpiSizes.contains($0.bestMode.size)
         }.count > 8
         // Native-aspect 1x sizes past the widest HiDPI size are the only route to in-between sizes past the
         // ladder cap.
@@ -123,7 +119,7 @@ final class DisplayModeController: ObservableObject {
             // External with the dense ladder: only sizes with a low-res twin; injected steps stay on the
             // slider only.
             if denseLadderActive, group.isHiDPI, !group.isDefault,
-               !lodpiSizes.contains("\(group.width)x\(group.height)"),
+               !lodpiSizes.contains(group.bestMode.size),
                !group.modes.contains(where: { $0.id == currentMode?.id }) {
                 return false
             }
@@ -255,18 +251,15 @@ final class DisplayModeController: ObservableObject {
                 display.currentDisplayMode = mode
                 errorMessage = nil
             } else {
-                withAnimation {
-                    errorMessage = String(localized: "Unable to switch to \(mode.resolutionString), please try again")
-                }
-                clearErrorLater { [shown = self.errorMessage] in
-                    if self.errorMessage == shown { withAnimation { self.errorMessage = nil } }
-                }
+                show(error: String(localized: "Unable to switch to \(mode.resolutionString), please try again"))
             }
             done()
             Self.switching.remove(displayID)
             Self.queued.removeValue(forKey: displayID)?.run()
         }
     }
+
+    private func show(error: String) { showError(error, in: Binding(self, \.errorMessage), animation: .default) }
 
     // MARK: - Smooth scaling
 
@@ -280,14 +273,14 @@ final class DisplayModeController: ObservableObject {
     /// Native-aspect HiDPI stops, one per size, ascending (same 2% aspect test as resolutionGroups).
     private var builtinLooksLikeModes: [DisplayMode] {
         let nativeAspect = display.nativeAspect
-        var seen = Set<String>()
+        var seen = Set<ModeSize>()
         return display.availableModes
             .filter {
                 $0.isHiDPI && DisplayModeGeometry.matchesNativeAspect(
                     width: $0.width, height: $0.height, nativeAspect: nativeAspect)
             }
             .sorted { $0.refreshRate > $1.refreshRate }
-            .filter { seen.insert("\($0.width)x\($0.height)").inserted }
+            .filter { seen.insert($0.size).inserted }
             .sorted { $0.width < $1.width }
     }
 
@@ -298,7 +291,7 @@ final class DisplayModeController: ObservableObject {
         let minWidth = nativeW / 2
         // Prefer the crisp non-HiDPI native over its softer HiDPI twin.
         let hasNativeDefault = display.availableModes.contains { !$0.isHiDPI && $0.width == nativeW && $0.height == nativeH }
-        var seen = Set<String>()
+        var seen = Set<ModeSize>()
         var ladder = display.availableModes
             .filter {
                 guard DisplayModeGeometry.hasSameOrientation(
@@ -313,7 +306,7 @@ final class DisplayModeController: ObservableObject {
                 if $0.isHiDPI != $1.isHiDPI { return $0.isHiDPI }
                 return $0.refreshRate > $1.refreshRate
             }
-            .filter { seen.insert("\($0.width)x\($0.height)").inserted }
+            .filter { seen.insert($0.size).inserted }
         // Beyond-cap synthetic stops (#65): negative ids for sizes with no real HiDPI mode; switchTo routes
         // them to MirroredModeService.
         // Measured: see docs/ui-notes.md (DisplayModeListView: beyond-cap synthetic stops)
@@ -340,17 +333,24 @@ final class DisplayModeController: ObservableObject {
     /// Whether the dense ladder is enumerated: the real "on" signal, independent of any stored flag.
     /// Measured: see docs/ui-notes.md (DisplayModeListView: smoothModesPresent threshold)
     var smoothModesPresent: Bool {
+        if let cachedSmoothModesPresent { return cachedSmoothModesPresent }
+        let computed = computeSmoothModesPresent()
+        cachedSmoothModesPresent = computed
+        return computed
+    }
+
+    private func computeSmoothModesPresent() -> Bool {
         let (w, h) = display.panelNativeResolution
         let injected = HiDPIService.shared.smoothScaledLogicalSizes(nativeWidth: w, nativeHeight: h)
             .filter { $0.width < w }  // native is a real mode, always present; ignore it
         guard !injected.isEmpty else { return false }
-        let hidpi = Set(display.availableModes.lazy.filter { $0.isHiDPI }.map { "\($0.width)x\($0.height)" })
-        let lodpi = Set(display.availableModes.lazy.filter { !$0.isHiDPI }.map { "\($0.width)x\($0.height)" })
+        let hidpi = Set(display.availableModes.lazy.filter { $0.isHiDPI }.map(\.size))
+        let lodpi = Set(display.availableModes.lazy.filter { !$0.isHiDPI }.map(\.size))
         // Injected sizes are panel-space; a rotated display enumerates them swapped.
         let rotated = display.isRotated
         let hits = injected.filter {
-            let key = rotated ? "\($0.height)x\($0.width)" : "\($0.width)x\($0.height)"
-            return hidpi.contains(key) && !lodpi.contains(key)
+            let size = rotated ? ModeSize(width: $0.height, height: $0.width) : ModeSize(width: $0.width, height: $0.height)
+            return hidpi.contains(size) && !lodpi.contains(size)
         }.count
         return hits >= 8
     }
@@ -378,8 +378,8 @@ final class DisplayModeController: ObservableObject {
         return Double(idx)
     }
 
-    func looksLikeLabel(_ modes: [DisplayMode]) -> String {
-        let i = Int(sliderIndex.rounded())
+    func looksLikeLabel(_ modes: [DisplayMode], at index: Double) -> String {
+        let i = Int(index.rounded())
         guard modes.indices.contains(i) else { return "" }
         let m = modes[i]
         // Magnification vs native; the 2x Retina point (half native) is 200%.
@@ -389,8 +389,8 @@ final class DisplayModeController: ObservableObject {
         return "\(m.width) × \(m.height) · \(pct)%"
     }
 
-    func applySmooth(_ modes: [DisplayMode]) {
-        let i = Int(sliderIndex.rounded())
+    func applySmooth(_ modes: [DisplayMode], at index: Double) {
+        let i = Int(index.rounded())
         guard modes.indices.contains(i) else { return }
         let target = modes[i]
         // Already rendering this synthetic size? The id guard below misses it: while mirrored, currentMode
@@ -431,11 +431,8 @@ final class DisplayModeController: ObservableObject {
                     vendor: display.vendorNumber, product: display.modelNumber)
             }
             if let err {
-                withAnimation { errorMessage = err }
+                show(error: err)
                 smoothOn = smoothModesPresent   // failed: snap back to reality
-                clearErrorLater { [shown = self.errorMessage] in
-                    if self.errorMessage == shown { withAnimation { self.errorMessage = nil } }
-                }
             } else {
                 // Before the soft-reconnect, whose arrival would put a saved mirror size back.
                 if !on { MirroredModeService.shared.forgetSaved(for: display) }
@@ -495,6 +492,8 @@ struct ResolutionSliderBlock: View {
     @ObservedObject var controller: DisplayModeController
     private var display: DisplayInfo { controller.display }
     @ObservedObject var state: PanelSectionState
+    // Not in the controller, which every resolution block observes: a drag would redraw them all.
+    @State private var sliderIndex: Double = 0
 
     var body: some View {
         let modes = controller.sliderModes
@@ -529,7 +528,6 @@ struct ResolutionSliderBlock: View {
             HStack(spacing: 8) {
                 // Icon tracks ground truth so it doesn't recolor while the admin prompt blocks.
                 MenuItemIcon(systemName: "slider.horizontal.below.rectangle", color: .blue, active: controller.smoothModesPresent)
-                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Smooth scaling")
                         .font(.body)
@@ -555,8 +553,7 @@ struct ResolutionSliderBlock: View {
         .controlSize(.small)
         .accessibilityElement(children: .combine)
         .disabled(!HiDPIService.smoothScalingSupported)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
+        .panelRowInset()
         .onAppear {
             controller.smoothOn = controller.smoothModesPresent
             controller.refreshSmoothWouldPrompt()
@@ -567,39 +564,35 @@ struct ResolutionSliderBlock: View {
         }
     }
 
-    @ViewBuilder
     private func modeSlider(_ modes: [DisplayMode]) -> some View {
-        if modes.count >= 2 {
-            let defaultIdx = controller.defaultSliderIndex(modes)
-            VStack(alignment: .leading, spacing: 2) {
-                // Not stepped (a step swaps in a bar-style thumb): magnetic stops, nearest on release.
-                MagneticSlider(value: $controller.sliderIndex, maxValue: Double(modes.count - 1),
-                               label: String(localized: "Resolution"),
-                               valueText: controller.looksLikeLabel(modes)) {
-                    controller.applySmooth(modes)
-                }
-
-                stepMarks(count: modes.count, defaultIdx: defaultIdx)
-
-                HStack(spacing: 0) {
-                    Text("Larger Text")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Text(controller.looksLikeLabel(modes))
-                        .font(.caption2)
-                    Spacer()
-                    Text("More Space")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
+        let label = controller.looksLikeLabel(modes, at: sliderIndex)
+        return VStack(alignment: .leading, spacing: 2) {
+            // Not stepped (a step swaps in a bar-style thumb): magnetic stops, nearest on release.
+            MagneticSlider(value: $sliderIndex, maxValue: Double(modes.count - 1),
+                           label: String(localized: "Resolution"), valueText: label) {
+                controller.applySmooth(modes, at: sliderIndex)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 6)
-            .onAppear { controller.sliderIndex = controller.currentSmoothIndex(modes) }
-            .onChange(of: display.currentDisplayMode?.id) { _, _ in
-                if !controller.smoothBusy { controller.sliderIndex = controller.currentSmoothIndex(modes) }
+
+            stepMarks(count: modes.count, defaultIdx: controller.defaultSliderIndex(modes))
+
+            HStack(spacing: 0) {
+                Text("Larger Text")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text(label)
+                    .font(.caption2)
+                Spacer()
+                Text("More Space")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .onAppear { sliderIndex = controller.currentSmoothIndex(modes) }
+        .onChange(of: display.currentDisplayMode?.id) { _, _ in
+            if !controller.smoothBusy { sliderIndex = controller.currentSmoothIndex(modes) }
         }
     }
 
@@ -663,25 +656,26 @@ private struct ResolutionListView: View {
             let defaults = groups.filter { $0.isDefault }
             let hiDPI = groups.filter { $0.isHiDPI }
             let lowRes = groups.filter { !$0.isHiDPI && !$0.isDefault }
+            let current = controller.currentGroup?.id
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(defaults) { resolutionRow($0, label: $0.menuLabel) }
+                ForEach(defaults) { resolutionRow($0, label: $0.menuLabel, current: current) }
                 if !hiDPI.isEmpty {
                     resolutionSectionHeader("HiDPI")
-                    ForEach(hiDPI) { resolutionRow($0, label: $0.resolutionString) }
+                    ForEach(hiDPI) { resolutionRow($0, label: $0.resolutionString, current: current) }
                 }
                 if !lowRes.isEmpty {
                     // "Non-HiDPI" also covers the built-in's big non-Retina 1x modes.
                     resolutionSectionHeader("Non-HiDPI")
-                    ForEach(lowRes) { resolutionRow($0, label: $0.resolutionString) }
+                    ForEach(lowRes) { resolutionRow($0, label: $0.resolutionString, current: current) }
                 }
             }
         }
     }
 
-    private func resolutionRow(_ group: ResolutionGroup, label: String) -> some View {
+    private func resolutionRow(_ group: ResolutionGroup, label: String, current: String?) -> some View {
         CheckmarkRow(
             label: label,
-            isSelected: group.id == controller.currentGroup?.id,
+            isSelected: group.id == current,
             isPending: group.id == controller.pendingResolutionID,
             pickableWhenSelected: controller.isSwitching
         ) {
@@ -752,40 +746,16 @@ struct ModeTailBlock: View {
             NotchView(controller: controller)
 
             if let msg = controller.errorMessage {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                        .foregroundColor(.red)
-                    Text(msg)
-                        .font(.caption2)
-                        .foregroundColor(.red)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .transition(.opacity)
+                NoticeLine(symbol: "exclamationmark.triangle.fill", text: msg, color: .red)
             }
-
             // Informational: neutral styling, and unlike errorMessage it does not auto-clear.
             if let hint = controller.reconnectHint {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                    Text(hint)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .transition(.opacity)
+                NoticeLine(symbol: "info.circle", text: hint, color: .secondary)
             }
 
             SectionDivider()
         }
     }
-
 }
 
 // MARK: - Checkmark row
@@ -798,7 +768,6 @@ struct CheckmarkRow: View {
     /// While a switch away from the selected row runs, a click on it is a pick: go back to it.
     var pickableWhenSelected = false
     let action: () -> Void
-    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -820,25 +789,12 @@ struct CheckmarkRow: View {
                 .fontWeight(isSelected ? .semibold : .regular)
             Spacer()
         }
-        .padding(.leading, 24)
-        .padding(.trailing, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation, !isSelected || pickableWhenSelected, !isPending else { return }
-            action()
-        }
-        .onHover { isHovered = $0 }
-        .rowButton {
+        .panelListInset()
+        .panelRowButton {
             guard !isSelected || pickableWhenSelected, !isPending else { return }
             action()
         }
-        .accessibilityLabel(
-            isSelected
-                ? "\(NSLocalizedString(label, comment: ""))\(NSLocalizedString(", selected", comment: ""))"
-                : NSLocalizedString(label, comment: "")
-        )
+        .accessibilityLabel(isSelected ? label + String(localized: ", selected") : label)
     }
 }
 
@@ -846,7 +802,6 @@ struct CheckmarkRow: View {
 private struct DisclosureSubRow: View {
     let label: LocalizedStringKey
     @Binding var isExpanded: Bool
-    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -854,27 +809,24 @@ private struct DisclosureSubRow: View {
                 .font(.callout)
                 .foregroundColor(.secondary)
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .regular))
-                .foregroundColor(.secondary)
-                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                .accessibilityHidden(true)
+            DisclosureChevron(isExpanded: isExpanded, size: 11)
         }
-        .padding(.leading, 24)
-        .padding(.trailing, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard PanelOpenGuard.allowsActivation else { return }
-            withAnimation(.panelResize) { isExpanded.toggle() }
-        }
-        .onHover { isHovered = $0 }
-        .rowButton { withAnimation(.panelResize) { isExpanded.toggle() } }
+        .panelListInset()
+        .panelRowButton { withAnimation(.panelResize) { isExpanded.toggle() } }
     }
 }
 
 // MARK: - Data model
+
+/// A logical size, to look sizes up by.
+private struct ModeSize: Hashable {
+    let width: Int
+    let height: Int
+}
+
+private extension DisplayMode {
+    var size: ModeSize { ModeSize(width: width, height: height) }
+}
 
 struct ResolutionGroup: Identifiable {
     let width: Int

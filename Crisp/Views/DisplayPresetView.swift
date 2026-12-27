@@ -13,20 +13,9 @@ struct DisplayPresetView: View {
                     label: preset.name,
                     isSelected: preset.index == controller.activePresetIndex
                 ) {
-                    select(preset)
+                    controller.select(presetIndex: preset.index)
                 }
             }
-        }
-    }
-
-    private func select(_ preset: DisplayPresetService.Preset) {
-        guard preset.index != controller.activePresetIndex else { return }
-        if DisplayPresetService.shared.setActivePreset(
-            index: preset.index,
-            for: controller.display.displayID
-        ) {
-            controller.activePresetIndex = preset.index
-            controller.presetName = preset.name
         }
     }
 }

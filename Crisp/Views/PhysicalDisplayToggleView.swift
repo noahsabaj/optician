@@ -8,7 +8,6 @@ struct DisconnectDisplayRow: View {
     @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @ObservedObject private var service = PhysicalDisplayToggleService.shared
-    @State private var isHovered = false
     @State private var busy = false
     @State private var errorMessage: String?
 
@@ -17,22 +16,12 @@ struct DisconnectDisplayRow: View {
         // A virtual display is not the "only active display" the line names, so its row hides as before.
         if service.isSupported, !(refused && VirtualDisplayService.shared.isVirtualDisplay(display.displayID)) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    MenuItemIcon(systemName: "rectangle.slash", color: .orange, active: false)
-                    Text("Disconnect Display")
-                        .font(.body)
-                    Spacer()
+                PanelRow("Disconnect Display", icon: "rectangle.slash") {
                     if busy {
                         ProgressView().scaleEffect(0.6).frame(width: 16, height: 16)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
-                .menuRowHover(isHovered && !refused)
-                .onHover { isHovered = $0 }
-                .contentShape(Rectangle())
-                .onTapGesture(perform: disconnect)
-                .rowButton(disconnect)
+                .panelRowButton(disconnect)
                 .disabled(refused)
                 .opacity(refused ? 0.4 : 1)
 
@@ -45,13 +34,7 @@ struct DisconnectDisplayRow: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
 
-                if let msg = errorMessage {
-                    Text(msg)
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
-                }
+                RowError(text: errorMessage)
             }
         }
     }
@@ -61,10 +44,7 @@ struct DisconnectDisplayRow: View {
         busy = true
         errorMessage = nil
         Task { @MainActor in
-            if case .failure(let err) = await displayManager.disconnect(display) {
-                errorMessage = err.description
-                clearErrorLater { [shown = errorMessage] in if errorMessage == shown { errorMessage = nil } }
-            }
+            if case .failure(let err) = await displayManager.disconnect(display) { showError(err.description, in: $errorMessage) }
             busy = false
         }
     }
@@ -72,18 +52,20 @@ struct DisconnectDisplayRow: View {
 
 /// "Disconnected" section: disconnected displays still plugged in, each with a Reconnect action.
 struct ReconnectDisplaysSection: View {
-    @EnvironmentObject var displayManager: DisplayManager
+    /// Read again with the display list.
+    @EnvironmentObject private var displayManager: DisplayManager
     @ObservedObject private var service = PhysicalDisplayToggleService.shared
     @ObservedObject private var settings = SettingsService.shared
-    @State private var busyUUIDs: Set<String> = []
+    /// Bumped on panel open: nothing tells when a disconnected display is unplugged.
+    @State private var opened = 0
 
     var body: some View {
-        if settings.showConnectionSwitches {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(service.reconnectable) { DisconnectedSwitchRow(record: $0) }
-            }
-        } else if !service.reconnectable.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
+        _ = opened
+        let records = service.reconnectable
+        return VStack(alignment: .leading, spacing: 0) {
+            if settings.showConnectionSwitches {
+                ForEach(records) { DisconnectedSwitchRow(record: $0) }
+            } else if !records.isEmpty {
                 Text("Disconnected")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -91,24 +73,10 @@ struct ReconnectDisplaysSection: View {
                     .padding(.top, 4)
                     .padding(.bottom, 2)
 
-                ForEach(service.reconnectable) { record in
-                    DisconnectedDisplayRow(
-                        record: record,
-                        busy: busyUUIDs.contains(record.uuid),
-                        onReconnect: { reconnect(record) }
-                    )
-                }
+                ForEach(records) { DisconnectedDisplayRow(record: $0) }
             }
         }
-    }
-
-    private func reconnect(_ record: PhysicalDisplayToggleService.DisconnectedDisplay) {
-        guard !busyUUIDs.contains(record.uuid) else { return }
-        busyUUIDs.insert(record.uuid)
-        Task { @MainActor in
-            await displayManager.reconnect(uuid: record.uuid)
-            busyUUIDs.remove(record.uuid)
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in opened += 1 }
     }
 }
 
@@ -116,11 +84,19 @@ struct ReconnectDisplaysSection: View {
 /// visible.
 private struct DisconnectedDisplayRow: View {
     let record: PhysicalDisplayToggleService.DisconnectedDisplay
-    let busy: Bool
-    let onReconnect: () -> Void
+    @EnvironmentObject var displayManager: DisplayManager
+    @ObservedObject private var errors = ConnectionErrors.shared
     @State private var isHovered = false
+    @State private var busy = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row
+            RowError(text: errors.messages[record.uuid])
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 8) {
             // Dim while inactive; brightens on hover to cue that a click reconnects.
             HStack(spacing: 8) {
@@ -149,39 +125,66 @@ private struct DisconnectedDisplayRow: View {
                     )
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
-        .menuRowHover(isHovered)
-        .contentShape(Rectangle())
+        .panelRowInset()
+        .panelRowButton(reconnect)
         .onHover { isHovered = $0 }
-        .onTapGesture {
-            guard !busy else { return }
-            onReconnect()
-        }
-        .rowButton {
-            guard !busy else { return }
-            onReconnect()
-        }
         .accessibilityLabel("\(record.name), disconnected")
         .accessibilityHint("Reconnect this display")
     }
+
+    private func reconnect() {
+        errors.run(for: record.uuid, busy: $busy) { await displayManager.reconnect(uuid: record.uuid) }
+    }
 }
 
-/// Last failed switch change per display UUID, shown under its row for 3 s. Kept out of the rows' state: the
+/// Last failed connection change per display UUID, shown under its row for 3 s. Kept out of the rows' state: the
 /// display change a disconnect makes rebuilds the rows and would lose it.
 @MainActor
 final class ConnectionErrors: ObservableObject {
     static let shared = ConnectionErrors()
     @Published private(set) var messages: [String: String] = [:]
 
-    func show(_ message: String, for uuid: String) {
+    /// Runs one change at a time per row; `busy` is on while it runs.
+    func run(for uuid: String, busy: Binding<Bool>,
+             _ change: @escaping () async -> Result<Void, PhysicalDisplayToggleService.ToggleError>) {
+        guard !busy.wrappedValue else { return }
+        busy.wrappedValue = true
+        messages[uuid] = nil
+        Task { @MainActor in
+            if case .failure(let error) = await change() { show(error.description, for: uuid) }
+            busy.wrappedValue = false
+        }
+    }
+
+    private func show(_ message: String, for uuid: String) {
         messages[uuid] = message
         clearErrorLater { [self] in
             if messages[uuid] == message { messages[uuid] = nil }
         }
     }
+}
 
-    func clear(_ uuid: String) { messages[uuid] = nil }
+/// The switch of a display's row with Show Connection Switches on: off disconnects the display, on brings it back.
+struct ConnectionSwitch: View {
+    let name: String
+    let uuid: String
+    let isConnected: Bool
+    let change: () async -> Result<Void, PhysicalDisplayToggleService.ToggleError>
+    @State private var busy = false
+
+    var body: some View {
+        // Shows the new state while the change runs.
+        Toggle(isOn: Binding(get: { isConnected != busy }, set: { on in
+            guard on != isConnected, PanelOpenGuard.allowsActivation else { return }
+            ConnectionErrors.shared.run(for: uuid, busy: $busy, change)
+        })) {
+            Text(verbatim: name)
+        }
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .controlSize(.regular)
+        .disabled(busy)
+    }
 }
 
 /// With Show Connection Switches on, a disconnected display gets a dimmed row with its switch off instead of
@@ -190,7 +193,6 @@ struct DisconnectedSwitchRow: View {
     let record: PhysicalDisplayToggleService.DisconnectedDisplay
     @EnvironmentObject var displayManager: DisplayManager
     @ObservedObject private var errors = ConnectionErrors.shared
-    @State private var busy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -206,37 +208,14 @@ struct DisconnectedSwitchRow: View {
                 }
                 .opacity(0.5)
                 Spacer()
-                Toggle(isOn: Binding(get: { busy }, set: { if $0 { reconnect() } })) {
-                    Text(verbatim: record.name)
+                ConnectionSwitch(name: record.name, uuid: record.uuid, isConnected: false) {
+                    await displayManager.reconnect(uuid: record.uuid)
                 }
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.regular)
-                .disabled(busy)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 4)
-
-            if let msg = errors.messages[record.uuid] {
-                Text(msg)
-                    .font(.caption)
-                    .foregroundColor(.red)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 4)
-            }
+            RowError(text: errors.messages[record.uuid], inset: 14)
         }
         .padding(.top, 8)
-    }
-
-    private func reconnect() {
-        guard PanelOpenGuard.allowsActivation, !busy else { return }
-        busy = true
-        errors.clear(record.uuid)
-        Task { @MainActor in
-            if case .failure(let err) = await displayManager.reconnect(uuid: record.uuid) {
-                errors.show(err.description, for: record.uuid)
-            }
-            busy = false
-        }
     }
 }

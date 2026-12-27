@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Expandable section, 11 software gamma/image sliders, mirroring BetterDisplay's Image Adjustment panel.
 struct ImageAdjustmentView: View {
-    @ObservedObject var display: DisplayInfo
+    // Not observed: nothing here changes with it, and brightness publishes on every step.
+    let display: DisplayInfo
     /// Whether the parent section is expanded. The view stays instantiated when collapsed (a curtain), so the
     /// apply side effect keys off this, not onAppear/onDisappear.
     let isExpanded: Bool
@@ -11,7 +12,7 @@ struct ImageAdjustmentView: View {
 
     // Seed @State at init, not onAppear: mutating it there hitched the section's open animation.
     init(display: DisplayInfo, isExpanded: Bool) {
-        _display = ObservedObject(wrappedValue: display)
+        self.display = display
         self.isExpanded = isExpanded
         _adjustment = State(initialValue: Self.saved(for: display))
     }
@@ -30,27 +31,21 @@ struct ImageAdjustmentView: View {
             adjustRow(icon: "thermometer.medium", label: "Color Temp", value: $adjustment.colorTemperature)
             quantizationRow
 
-            Divider()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 2)
+            groupDivider
 
             // MARK: Per-channel gamma
             adjustRow(icon: "r.circle", label: "Gamma R", value: $adjustment.rGamma, accent: .red)
             adjustRow(icon: "g.circle", label: "Gamma G", value: $adjustment.gGamma, accent: .green)
             adjustRow(icon: "b.circle", label: "Gamma B", value: $adjustment.bGamma, accent: .blue)
 
-            Divider()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 2)
+            groupDivider
 
             // MARK: Per-channel gain
             adjustRow(icon: "r.circle.fill", label: "Gain R", value: $adjustment.rGain, accent: .red)
             adjustRow(icon: "g.circle.fill", label: "Gain G", value: $adjustment.gGain, accent: .green)
             adjustRow(icon: "b.circle.fill", label: "Gain B", value: $adjustment.bGain, accent: .blue)
 
-            Divider()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 2)
+            groupDivider
 
             // MARK: HDR warning
             HStack(spacing: 5) {
@@ -106,6 +101,10 @@ struct ImageAdjustmentView: View {
         }
     }
 
+    private var groupDivider: some View {
+        Divider().padding(.horizontal, 12).padding(.vertical, 2)
+    }
+
     // MARK: - Slider row builder
 
     private func adjustRow(
@@ -134,8 +133,8 @@ struct ImageAdjustmentView: View {
             // Round in the binding, not via `step:`, which would draw tick marks.
             Slider(value: Binding(get: { Double(adjustment.quantizationLevels) },
                                   set: { adjustment.quantizationLevels = Int($0.rounded()) }),
-                   in: 2...256) { _ in
-                commitAdjustment()
+                   in: 2...256) { editing in
+                if !editing { commitAdjustment() }
             }
             .accessibilityLabel("Quantization")
 

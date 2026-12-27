@@ -1,30 +1,17 @@
 import SwiftUI
 
 extension DisplayPreset {
-    static let colorOptions: [(name: String, color: Color)] = [
-        ("blue", .blue), ("indigo", .indigo), ("purple", .purple), ("pink", .pink),
-        ("red", .red), ("orange", .orange), ("yellow", .yellow), ("green", .green),
-        ("teal", .teal), ("gray", .gray)
+    /// The names are in saved presets.
+    static let colorOptions: [(name: String, color: Color, label: LocalizedStringResource)] = [
+        ("blue", .blue, "blue"), ("indigo", .indigo, "indigo"), ("purple", .purple, "purple"), ("pink", .pink, "pink"),
+        ("red", .red, "red"), ("orange", .orange, "orange"), ("yellow", .yellow, "yellow"), ("green", .green, "green"),
+        ("teal", .teal, "teal"), ("gray", .gray, "gray")
     ]
-    var chipColor: Color {
-        Self.colorOptions.first(where: { $0.name == colorName })?.color ?? .indigo
-    }
-    /// VoiceOver name for a color option; option.name is an internal key and would leave the color
-    /// untranslated.
-    static func localizedColorName(_ name: String) -> String {
-        switch name {
-        case "blue": return String(localized: "blue")
-        case "indigo": return String(localized: "indigo")
-        case "purple": return String(localized: "purple")
-        case "pink": return String(localized: "pink")
-        case "red": return String(localized: "red")
-        case "orange": return String(localized: "orange")
-        case "yellow": return String(localized: "yellow")
-        case "green": return String(localized: "green")
-        case "teal": return String(localized: "teal")
-        case "gray": return String(localized: "gray")
-        default: return name
-        }
+    /// Of a preset saved without a color.
+    static let defaultColorName = "indigo"
+
+    static func color(named name: String?) -> Color {
+        colorOptions.first { $0.name == name }?.color ?? .indigo
     }
 }
 
@@ -55,6 +42,8 @@ struct PresetListView: View {
                 set: { activeEditor = $0 ? .new : nil }
             ))
         }
+        // Closed on panel close, so it reopens fresh.
+        .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidClose)) { _ in activeEditor = nil }
     }
 }
 
@@ -82,7 +71,7 @@ struct PresetRow: View {
 
     /// Resolutions this preset sets, shown as a hover tooltip; nil when it sets none.
     private var resolutionSummary: String? {
-        let labels = preset.displays.compactMap { $0.width != nil ? $0.resolutionLabel : nil }
+        let labels = preset.displays.compactMap(\.resolutionLabel)
         return labels.isEmpty ? nil : labels.joined(separator: ", ")
     }
 
@@ -94,10 +83,6 @@ struct PresetRow: View {
                     onClose: { withAnimation(.panelResize) { isEditing = false } },
                     nameFocused: $nameFocused
                 )
-                .padding(.horizontal, 12)
-                .padding(.top, 2)
-                .padding(.bottom, 8)
-                .transition(.opacity)
             } else {
                 rowContent
                     .transition(.opacity)
@@ -109,9 +94,6 @@ struct PresetRow: View {
                         .padding(.bottom, 4)
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidClose)) { _ in
-            isEditing = false
         }
         .onChange(of: isApplying) { _, applying in
             if applying {
@@ -135,7 +117,7 @@ struct PresetRow: View {
                     .scaleEffect(0.7)
                     .frame(width: MenuItemIcon.size, height: MenuItemIcon.size)
             } else {
-                MenuItemIcon(systemName: preset.icon, color: preset.chipColor)
+                MenuItemIcon(systemName: preset.icon, color: DisplayPreset.color(named: preset.colorName))
             }
 
             Text(preset.name)

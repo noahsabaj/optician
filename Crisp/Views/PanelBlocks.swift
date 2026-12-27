@@ -121,7 +121,7 @@ struct DisplayHeaderBlock: View {
                     }
                 }
             )
-            BrightnessSliderView(display: display, compact: true)
+            BrightnessSliderView(display: display)
                 .padding(.bottom, 4)
 
             // Speaker volume: only when DDC volume answered (#23) and the setting is on.

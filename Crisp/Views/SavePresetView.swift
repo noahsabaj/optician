@@ -18,10 +18,6 @@ struct SavePresetView: View {
                     onClose: { withAnimation(.panelResize) { isShowingForm = false } },
                     nameFocused: $nameFocused
                 )
-                    .padding(.horizontal, 12)
-                    .padding(.top, 2)
-                    .padding(.bottom, 8)
-                    .transition(.opacity)
             } else {
                 Button(action: {
                     // Focus via the reveal's completion handler, not a timer.
@@ -38,8 +34,7 @@ struct SavePresetView: View {
                         Spacer()
                     }
                     // Padding inside the label so the tappable area matches the hover highlight.
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 3)
+                    .panelRowInset()
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -47,10 +42,6 @@ struct SavePresetView: View {
                 .onHover { isHovered = $0 }
                 .transition(.opacity)
             }
-        }
-        // Collapse on panel close so it reopens fresh (fires while hidden).
-        .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidClose)) { _ in
-            isShowingForm = false
         }
     }
 }
@@ -63,17 +54,15 @@ struct SavePresetForm: View {
     var editing: DisplayPreset? = nil
     let onClose: () -> Void
 
-    @State private var presetName: String = ""
-    @State private var selectedIcon: String = "display"
-    @State private var selectedColor: String = "blue"
-    @State private var captures: Set<PresetCapture> = []
+    @State private var presetName: String
+    @State private var selectedIcon: String
+    @State private var selectedColor: String
+    @State private var captures: Set<PresetCapture>
     /// Edit mode only: when on, Save re-captures current values.
     @State private var recaptureValues: Bool = false
     /// Global shortcut (#61), held until Save like name and icon; also works in the New Preset form.
-    @State private var recordedShortcut: KeyboardShortcut? = nil
+    @State private var recordedShortcut: KeyboardShortcut?
     @State private var showIdentityPicker: Bool = false
-    @State private var isSaving: Bool = false
-    @State private var saveError: String?
     /// Owned by the parent so it can focus via the reveal's completion handler; focusing mid-reveal janks it.
     @FocusState.Binding var nameFocused: Bool
 
@@ -85,7 +74,7 @@ struct SavePresetForm: View {
         self._nameFocused = nameFocused
         _presetName = State(initialValue: editing?.name ?? "")
         _selectedIcon = State(initialValue: editing?.icon ?? "display")
-        _selectedColor = State(initialValue: editing?.colorName ?? "blue")
+        _selectedColor = State(initialValue: editing.map { $0.colorName ?? DisplayPreset.defaultColorName } ?? "blue")
         _captures = State(initialValue: editing?.captures ?? Self.newPresetCaptures)
         _recordedShortcut = State(initialValue: editing?.shortcut)
     }
@@ -100,24 +89,11 @@ struct SavePresetForm: View {
         return captures
     }
 
-    private func captured(_ capture: PresetCapture) -> Binding<Bool> {
-        Binding(get: { captures.contains(capture) },
-                set: { if $0 { captures.insert(capture) } else { captures.remove(capture) } })
-    }
-
-    /// Stored resolution shown inline for a single display only; with several, specifics live in the
-    /// arrangement balloon.
-    private var resolutionDetail: String? {
-        guard let editing else { return nil }
-        let labels = editing.displays.compactMap { $0.width != nil ? $0.resolutionLabel : nil }
+    /// A stored value shown inline, for a single display only; with several, specifics live in the arrangement
+    /// balloon.
+    private func storedValue(_ label: (DisplayPresetEntry) -> String?) -> String? {
+        let labels = editing?.displays.compactMap(label) ?? []
         return labels.count == 1 ? labels[0] : nil
-    }
-
-    /// Stored brightness, single-display only like resolution.
-    private var brightnessDetail: String? {
-        guard let editing else { return nil }
-        let vals = editing.displays.compactMap(\.brightness)
-        return vals.count == 1 ? "\(Int((vals[0] * 100).rounded()))%" : nil
     }
 
     private var connectionDetail: String? {
@@ -131,11 +107,9 @@ struct SavePresetForm: View {
         return String(localized: "\(names.formatted(.list(type: .and))) off")
     }
 
-    private var selectedSwatch: Color {
-        DisplayPreset.colorOptions.first(where: { $0.name == selectedColor })?.color ?? .indigo
-    }
+    private var selectedSwatch: Color { DisplayPreset.color(named: selectedColor) }
 
-    private let iconOptions: [(symbol: String, label: String)] = [
+    private let iconOptions: [(symbol: String, label: LocalizedStringResource)] = [
         ("display", "Display"),
         ("sparkles.rectangle.stack", "HiDPI"),
         ("rectangle.on.rectangle", "Mirror"),
@@ -220,7 +194,7 @@ struct SavePresetForm: View {
                                         )
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("\(DisplayPreset.localizedColorName(option.name)) color")
+                                .accessibilityLabel("\(String(localized: option.label)) color")
                                 .accessibilityAddTraits(selectedColor == option.name ? [.isSelected] : [])
                             }
                         }
@@ -240,12 +214,10 @@ struct SavePresetForm: View {
                     .font(.caption2)
                     .fontWeight(.semibold)
                     .foregroundColor(.secondary)
-                CaptureToggleRow(icon: "rectangle.on.rectangle", color: .blue,
-                                 label: "Resolution", detail: resolutionDetail, isOn: captured(.resolution))
-                CaptureToggleRow(icon: "sun.max.fill", color: .orange,
-                                 label: "Brightness", detail: brightnessDetail, isOn: captured(.brightness))
-                CaptureToggleRow(icon: "display.2", color: .indigo,
-                                 label: "Arrangement", isOn: captured(.arrangement))
+                capture(.resolution, "Resolution", icon: "rectangle.on.rectangle", color: .blue,
+                        detail: storedValue(\.resolutionLabel))
+                capture(.brightness, "Brightness", icon: "sun.max.fill", color: .orange, detail: storedValue(\.brightnessLabel))
+                capture(.arrangement, "Arrangement", icon: "display.2", color: .indigo)
                 if captures.contains(.arrangement), let editing, editing.includes(.arrangement) {
                     PresetArrangementThumbnail(preset: editing,
                                                includeResolution: captures.contains(.resolution),
@@ -255,20 +227,15 @@ struct SavePresetForm: View {
                         .padding(.leading, 34)
                         .padding(.trailing, 4)
                 }
-                CaptureToggleRow(icon: "power", color: .green,
-                                 label: "Connection", detail: connectionDetail, isOn: captured(.connection))
-                CaptureToggleRow(icon: "slider.horizontal.3", color: .teal,
-                                 label: "Image Adjustment", isOn: captured(.imageAdjustment))
-                CaptureToggleRow(icon: "paintpalette.fill", color: .pink,
-                                 label: "Color Profile", isOn: captured(.color))
+                capture(.connection, "Connection", icon: "power", color: .green, detail: connectionDetail)
+                capture(.imageAdjustment, "Image Adjustment", icon: "slider.horizontal.3", color: .teal)
+                capture(.color, "Color Profile", icon: "paintpalette.fill", color: .pink)
                 if editing?.includes(.hdr) == true || PresetService.shared.anyHDRDisplay {
-                    CaptureToggleRow(icon: "tv.fill", color: .purple,
-                                     label: "HDR", isOn: captured(.hdr))
+                    capture(.hdr, "HDR", icon: "tv.fill", color: .purple)
                 }
                 if editing?.includes(.nightShift) == true || CoreBrightnessService.shared.nightShiftAvailable {
-                    CaptureToggleRow(icon: "moon.fill", color: .orange, label: "Night Shift",
-                                     detail: editing?.nightShift.map { $0 ? String(localized: "On") : String(localized: "Off") },
-                                     isOn: captured(.nightShift))
+                    capture(.nightShift, "Night Shift", icon: "moon.fill", color: .orange,
+                            detail: editing?.nightShift.map { $0 ? String(localized: "On") : String(localized: "Off") })
                 }
             }
 
@@ -293,12 +260,6 @@ struct SavePresetForm: View {
                 .tint(.accentColor)
             }
 
-            if let err = saveError {
-                Text(err)
-                    .font(.caption)
-                    .foregroundColor(.red)
-            }
-
             HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel") {
@@ -307,16 +268,11 @@ struct SavePresetForm: View {
                 }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                if isSaving {
-                    ProgressView()
-                        .scaleEffect(0.6)
-                        .frame(width: 12, height: 12)
-                }
-                Button(isSaving ? "Saving…" : "Save", action: save)
+                Button("Save", action: save)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isSaving || captures.isEmpty || presetName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(captures.isEmpty || presetName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(12)
@@ -328,7 +284,24 @@ struct SavePresetForm: View {
                         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
                 )
         )
-        .animation(.easeInOut(duration: 0.15), value: saveError)
+        .padding(.horizontal, 12)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+        .transition(.opacity)
+    }
+
+    /// One switch under "Captures", with the stored value while it is on (e.g. "1512×982 HiDPI", "72%").
+    private func capture(_ capture: PresetCapture, _ title: LocalizedStringKey, icon: String, color: Color,
+                         detail: String? = nil) -> some View {
+        PanelSwitch(title, icon: icon, color: color, isOn: $captures.contains(capture)) {
+            if captures.contains(capture), let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
     }
 
     private func save() {
@@ -337,9 +310,6 @@ struct SavePresetForm: View {
 
         // Stop recording first: commitShortcut re-syncs hotkeys, a no-op while suspended.
         NotificationCenter.default.post(name: .crispStopShortcutRecording, object: nil)
-
-        isSaving = true
-        saveError = nil
 
         if let editing {
             PresetService.shared.editPreset(
@@ -355,7 +325,6 @@ struct SavePresetForm: View {
             PresetService.shared.commitShortcut(recordedShortcut, forPresetID: preset.id)
         }
 
-        isSaving = false
         onClose()
     }
 }
@@ -401,47 +370,11 @@ struct PresetIconButton: View {
     }
 }
 
-// MARK: - CaptureToggleRow
-
-/// One "Captures" switch row, mirroring the Settings toggle rows.
-struct CaptureToggleRow: View {
-    let icon: String
-    let color: Color
-    let label: String
-    /// Stored value shown when editing (e.g. "1512x982 HiDPI", "72%"); hidden when off or creating.
-    var detail: String? = nil
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 8) {
-                MenuItemIcon(systemName: icon, color: color, active: isOn)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(LocalizedStringKey(label))
-                        .font(.body)
-                    if isOn, let detail, !detail.isEmpty {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                Spacer()
-            }
-        }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 // MARK: - IconOptionButton
 
 struct IconOptionButton: View {
     let symbol: String
-    let label: String
+    let label: LocalizedStringResource
     let isSelected: Bool
     let tint: Color
     let action: () -> Void
@@ -463,7 +396,8 @@ struct IconOptionButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .accessibilityLabel(label)
+        .accessibilityLabel(Text(label))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 
@@ -485,11 +419,7 @@ struct PresetArrangementThumbnail: View {
                     thumbnail(for: item.display)
                         .frame(width: item.rect.width, height: item.rect.height)
                         .contentShape(Rectangle())
-                        .onHover { hovering in
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
-                                if hovering { hoveredID = item.id } else if hoveredID == item.id { hoveredID = nil }
-                            }
-                        }
+                        .onThumbnailHover(item.id, in: $hoveredID)
                         .overlay(alignment: .top) {
                             if hoveredID == item.id, let display = item.display {
                                 DisplayNameBadge(name: display.name, detail: detail(for: display))
@@ -525,9 +455,7 @@ struct PresetArrangementThumbnail: View {
 
     private func detail(for display: DisplayInfo) -> String? {
         guard let e = preset.displays.first(where: { $0.matchesDisplay(uuid: display.presetUUID) }) else { return nil }
-        var parts: [String] = []
-        if includeResolution, e.width != nil { parts.append(e.resolutionLabel) }
-        if includeBrightness, let b = e.brightness { parts.append("\(Int((b * 100).rounded()))%") }
+        let parts = [includeResolution ? e.resolutionLabel : nil, includeBrightness ? e.brightnessLabel : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -544,25 +472,9 @@ struct PresetArrangementThumbnail: View {
             let sz = live.map { CGDisplayBounds($0.displayID).size } ?? pointSize(e)
             return (CGRect(x: x, y: y, width: sz.width, height: sz.height), live)
         }
-        guard !raw.isEmpty else { return [] }
-        let screens = raw.map(\.screen)
-        let minX = screens.map(\.minX).min()!, minY = screens.map(\.minY).min()!
-        let maxX = screens.map(\.maxX).max()!, maxY = screens.map(\.maxY).max()!
-        let totalW = max(maxX - minX, 1), totalH = max(maxY - minY, 1)
-        let padding: CGFloat = 8
-        let availW = max(size.width - padding * 2, 1), availH = max(size.height - padding * 2, 1)
-        let scale = min(availW / totalW, availH / totalH)
-        let offX = padding + (availW - totalW * scale) / 2
-        let offY = padding + (availH - totalH * scale) / 2
-        return raw.enumerated().map { i, item in
-            let r = item.screen
-            return Placed(
-                id: i,
-                rect: CGRect(x: offX + (r.minX - minX) * scale,
-                             y: offY + (r.minY - minY) * scale,
-                             width: r.width * scale, height: r.height * scale),
-                display: item.display
-            )
+        guard let layout = ArrangementLayout(screens: raw.map(\.screen), canvas: size, padding: 8) else { return [] }
+        return zip(raw, layout.rects).enumerated().map { index, item in
+            Placed(id: index, rect: item.1, display: item.0.display)
         }
     }
 

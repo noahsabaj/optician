@@ -465,8 +465,6 @@ private struct AdvancedDisplayPage: View {
     @StateObject private var modes: DisplayModeController
     @StateObject private var color: DisplayProfileController
     @StateObject private var rotation: RotationController
-    @State private var profiles: [ICCProfile] = []
-    @State private var profilePath: URL?
     @State private var errorText: String?
     @State private var busy = false
     /// Bumped on every display reconfiguration (an HDR flip fires one): macOS offers "Automatically adjust
@@ -502,35 +500,23 @@ private struct AdvancedDisplayPage: View {
                     .disabled(rotation.pending != nil)
                 }
                 NotchView(controller: modes, inForm: true)
-                ErrorText(text: modes.errorMessage ?? rotation.errorMessage ?? errorText)
+                ErrorText(text: modes.errorMessage ?? rotation.errorMessage ?? color.errorMessage ?? errorText)
             }
             Section("Color") {
                 if !color.presetName.isEmpty {
                     Picker("Preset", selection: Binding(
-                        get: { color.activePresetIndex ?? -1 },
-                        set: { index in
-                            if DisplayPresetService.shared.setActivePreset(index: index, for: display.displayID) {
-                                color.reload()
-                            }
-                        }
+                        get: { color.activePresetIndex ?? -1 }, set: { color.select(presetIndex: $0) }
                     )) {
-                        ForEach(color.presets, id: \.index) { Text(verbatim: $0.name).tag($0.index) }
+                        ForEach(color.presets) { Text(verbatim: $0.name).tag($0.index) }
                     }
                 } else {
                     Picker("Color Profile", selection: Binding(
-                        get: { profilePath },
-                        set: { path in
-                            guard let profile = profiles.first(where: { $0.path == path }) else { return }
-                            if ColorProfileService.shared.setProfile(profile, for: display.displayID) {
-                                profilePath = path
-                            } else {
-                                showError(String(localized: "Failed to apply. Please try again."), in: $errorText)
-                            }
-                        }
+                        get: { color.profilePath },
+                        set: { path in if let profile = color.profiles.first(where: { $0.path == path }) { color.select(profile) } }
                     )) {
-                        ForEach(profiles, id: \.path) { Text(verbatim: $0.name).tag(Optional($0.path)) }
+                        ForEach(color.profiles) { Text(verbatim: $0.name).tag(Optional($0.path)) }
                     }
-                    .task { await loadProfiles() }
+                    .task { await color.loadProfiles() }
                 }
                 if !display.isBuiltin {
                     // Rebuilt on each display change: a refresh or HDR change gives another list (#384).
@@ -547,7 +533,7 @@ private struct AdvancedDisplayPage: View {
                 HStack {
                     Text("Brightness")
                     Spacer()
-                    BrightnessSliderView(display: display, compact: true, inForm: true)
+                    BrightnessSliderView(display: display, inForm: true)
                         .labelsHidden()
                         .padding(.horizontal, -12)  // the panel's row inset
                         .frame(width: 300)
@@ -595,11 +581,13 @@ private struct AdvancedDisplayPage: View {
             }
         }
         .settingsForm()
-        .onAppear {
-            color.reload()
-            rotation.reload()
+        .onAppear(perform: reload)
+        // An HDR switch, or System Settings, changes the color profile and the preset too.
+        .onScreensSettled {
+            screenChanges += 1
+            reload()
+            Task { await color.loadProfiles() }
         }
-        .onScreensSettled { screenChanges += 1 }
         .onReceive(
             Publishers.Merge3(
                 display.$isMain.dropFirst().map { _ in },
@@ -627,8 +615,9 @@ private struct AdvancedDisplayPage: View {
         }
     }
 
-    private func loadProfiles() async {
-        (profiles, profilePath) = await ColorProfileService.shared.profiles(for: display)
+    private func reload() {
+        color.reload()
+        rotation.reload()
     }
 
     private func makeMain() {
@@ -655,8 +644,7 @@ private struct AdvancedInputPicker: View {
     @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
     @ObservedObject private var service = InputSwitchService.shared
-    @State private var pending = false
-    @State private var message: String?
+    @StateObject private var choice = InputChoice()
 
     private var uuid: String { display.displayUUID }
 
@@ -673,7 +661,7 @@ private struct AdvancedInputPicker: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                .disabled(pending || service.reading.contains(uuid))
+                .disabled(choice.pending != nil || service.reading.contains(uuid))
             }
             .task {
                 await service.refreshInput(display)
@@ -687,41 +675,16 @@ private struct AdvancedInputPicker: View {
 
     private func pick(_ value: UInt16) {
         if value == Self.chooseAgainTag {
-            service.forgetMark(for: display)
-            message = nil
+            choice.chooseAgain(on: display)
         } else {
-            choose(value)
+            choice.choose(value, on: display, displayManager)
         }
     }
 
     private var detail: Text {
-        if let message { return Text(message).foregroundColor(.red) }
-        if service.macInput[uuid] == nil {
-            return service.markedByUser.contains(uuid)
-                ? Text("Choose which input this Mac is on.")
-                : Text("Crisp could not read which input this Mac is on. Choose it once.")
-        }
-        if PhysicalDisplayToggleService.shared.wouldLeaveNoActiveDisplay(display.displayID) {
-            return Text("This is the only display, so it stays connected while it shows the other input.")
-        }
-        return Text("Another input disconnects this display. Reconnect it from the menu bar to switch back.")
-    }
-
-    private func choose(_ value: UInt16) {
-        guard !pending, value != service.macInput[uuid] else { return }
-        guard service.macInput[uuid] != nil else {
-            service.mark(value, for: display)
-            message = nil
-            return
-        }
-        pending = true
-        Task { @MainActor in
-            let result = await displayManager.switchInput(display, to: value)
-            pending = false
-            if case .failure(let error) = result {
-                showError(error.description, in: $message)
-            }
-        }
+        if let error = choice.errorMessage { return Text(error).foregroundColor(.red) }
+        return Text(service.note(for: display)
+            ?? "Another input disconnects this display. Reconnect it from the menu bar to switch back.")
     }
 }
 

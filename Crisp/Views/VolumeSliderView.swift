@@ -41,7 +41,7 @@ struct VolumeSliderView: View {
         .padding(.vertical, 4)
         .background {
             ForEach(displays) { display in
-                VolumeProbe(display: display) {
+                LevelProbe(display: display, level: \.volume) {
                     if !isDragging { localVolume = averageVolume }
                 }
             }
@@ -75,16 +75,5 @@ struct CombinedVolumeBlock: View {
     var body: some View {
         VolumeSliderView(displays: displays.filter { !$0.isBuiltin }, label: "Combined speaker volume")
             .padding(.bottom, 4)
-    }
-}
-
-private struct VolumeProbe: View {
-    @ObservedObject var display: DisplayInfo
-    let onChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: display.volume) { _, _ in onChange() }
     }
 }

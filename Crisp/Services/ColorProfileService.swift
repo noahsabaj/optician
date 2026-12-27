@@ -3,9 +3,9 @@ import CoreGraphics
 @preconcurrency import ColorSync
 
 struct ICCProfile: Identifiable, Equatable {
-    let id = UUID()
     let name: String
     let path: URL
+    var id: URL { path }
     /// Safe to assign as a display's ColorSync profile: only RGB monitor ("mntr") or working-space ("spac")
     /// profiles. Printer, scanner, CMYK and LUT profiles crash WindowServer building the display transform
     /// (Safe Mode to recover), so never offer them. A file that cannot be read is none either.

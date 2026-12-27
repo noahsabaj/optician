@@ -58,11 +58,7 @@ struct ArrangementView: View {
                 // Attach before .position: it expands the view to fill the canvas, so a later hit test covers
                 // the whole canvas.
                 .contentShape(Rectangle())
-                .onHover { hovering in
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
-                        if hovering { hoveredID = display.displayID } else if hoveredID == display.displayID { hoveredID = nil }
-                    }
-                }
+                .onThumbnailHover(display.displayID, in: $hoveredID)
                 .gesture(
                     // minimumDistance 0 shows the identifier on press. Fixed "arranger" space: the
                     // thumbnail's own space would jitter.
@@ -191,6 +187,17 @@ private func snapToDominantSide(_ r: CGRect, of o: CGRect) -> CGRect {
         out.origin.x = dx >= 0 ? o.maxX : o.minX - r.width
     }
     return out
+}
+
+extension View {
+    /// Tells which of several thumbnails is under the pointer.
+    func onThumbnailHover<ID: Equatable>(_ id: ID, in hoveredID: Binding<ID?>) -> some View {
+        onHover { hovering in
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
+                if hovering { hoveredID.wrappedValue = id } else if hoveredID.wrappedValue == id { hoveredID.wrappedValue = nil }
+            }
+        }
+    }
 }
 
 // MARK: - Display Name Badge

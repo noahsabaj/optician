@@ -2,16 +2,11 @@ import SwiftUI
 
 /// Color profile selection as a checkmarked list scoped to this display, like macOS's display color dropdown.
 struct ColorProfileView: View {
-    @ObservedObject var display: DisplayInfo
-    @Binding var activeProfileName: String
-    @State private var profiles: [ICCProfile] = []
-    @State private var isLoading: Bool = false
-    @State private var selectedPath: URL?
-    @State private var applyError: String?
+    @ObservedObject var controller: DisplayProfileController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if isLoading {
+            if controller.isLoadingProfiles {
                 HStack(spacing: 6) {
                     ProgressView()
                         .scaleEffect(0.6)
@@ -23,59 +18,21 @@ struct ColorProfileView: View {
                 .padding(.leading, 24)
                 .padding(.vertical, 6)
             } else {
-                ForEach(profiles) { profile in
-                    CheckmarkRow(label: profile.name, isSelected: profile.path == selectedPath) {
-                        select(profile)
+                ForEach(controller.profiles) { profile in
+                    CheckmarkRow(label: profile.name, isSelected: profile.path == controller.profilePath) {
+                        controller.select(profile)
                     }
                 }
             }
 
-            if let error = applyError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(.red)
+            if controller.errorMessage != nil {
+                ErrorText(text: controller.errorMessage)
                     .padding(.leading, 24)
                     .padding(.bottom, 4)
             }
         }
-        .task { await loadProfiles() }
-        // HDR switches (and System Settings) change the active profile while the list is expanded; re-snap
-        // the checkmark, debounced because mode switches emit bursts.
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
-        ) { _ in
-            Task { await loadProfiles() }
-        }
-    }
-
-    // MARK: - Actions
-
-    private func select(_ profile: ICCProfile) {
-        guard profile.path != selectedPath else { return }
-        let previous = selectedPath
-        selectedPath = profile.path
-        applyProfile(profile, revertTo: previous)
-    }
-
-    @MainActor
-    private func loadProfiles() async {
-        // Spinner only on first load; silent re-snap when refreshing a populated list.
-        isLoading = profiles.isEmpty
-        (profiles, selectedPath) = await ColorProfileService.shared.profiles(for: display)
-        isLoading = false
-    }
-
-    @MainActor
-    private func applyProfile(_ profile: ICCProfile, revertTo previous: URL?) {
-        applyError = nil
-        let success = ColorProfileService.shared.setProfile(profile, for: display.displayID)
-        if !success {
-            selectedPath = previous
-            applyError = String(localized: "Failed to apply. Please try again.")
-            clearErrorLater { [shown = applyError] in if applyError == shown { applyError = nil } }
-        } else if activeProfileName != profile.name {
-            activeProfileName = profile.name
-        }
+        .task { await controller.loadProfiles() }
+        // HDR switches (and System Settings) change the active profile while the list is expanded.
+        .onScreensSettled { Task { await controller.loadProfiles() } }
     }
 }

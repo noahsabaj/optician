@@ -54,10 +54,13 @@ struct DisplayPresetEntry: Codable, Identifiable {
         }
     }
 
-    var resolutionLabel: String {
-        guard let w = width, let h = height else { return "—" }
-        return "\(w)×\(h)\((isHiDPI ?? false) ? " HiDPI" : "")"
+    // What the preset sets, for its row and its editor; nil when not included.
+    var resolutionLabel: String? {
+        guard let width, let height else { return nil }
+        return "\(width)×\(height)\(isHiDPI == true ? " HiDPI" : "")"
     }
+
+    var brightnessLabel: String? { brightness.map { "\(Int(($0 * 100).rounded()))%" } }
 }
 
 struct DisplayPreset: Codable, Identifiable {

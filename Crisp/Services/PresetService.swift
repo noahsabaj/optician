@@ -501,8 +501,9 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     }
 
     /// Whether any online display has the HDR row: the save form shows the HDR capture only then.
+    /// Cached, unlike the state of the switch: the preset form asks on every keystroke, from its body.
     var anyHDRDisplay: Bool {
-        DisplayManagerAccessor.shared.displays.contains { $0.isOnline && hdr(of: $0) != nil }
+        DisplayManagerAccessor.shared.displays.contains(where: BrightnessBoostService.shared.isEligibleForHDRToggle)
     }
 
     var anyImageAdjustment: Bool {
