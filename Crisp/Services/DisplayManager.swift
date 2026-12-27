@@ -91,7 +91,8 @@ class DisplayManager: ObservableObject {
 
     init() {
         DisplayManagerAccessor.shared.manager = self
-        PhysicalDisplayToggleService.shared.displayManager = self
+        // Made before the first refresh, which re-applies the disconnects it loads.
+        _ = PhysicalDisplayToggleService.shared
         refreshDisplays()
         setupReconfigCallback()
         // The CG callback fires before NSScreen.screens has a new display, so DisplayInfo.init can miss its

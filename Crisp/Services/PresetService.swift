@@ -28,7 +28,6 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         noteManualChange()
     }
 
-    func noteConnectionChange() { noteChange(of: .connection) }
     func noteNightShiftChange() { noteChange(of: .nightShift) }
 
     private let filename = "presets.json"
@@ -410,7 +409,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
             guard let display = displays.first(where: { $0.displayUUID == uuid }) else { continue }
             _ = await toggle.disconnect(display, fromPreset: true)
         }
-        toggle.displayManager?.refreshDisplays()
+        DisplayManagerAccessor.shared.manager?.refreshDisplays()
         let refreshed = DisplayManagerAccessor.shared.displays
         // refreshDisplays loads a returning display's modes in the background; the
         // resolution below needs them now.

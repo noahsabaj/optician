@@ -18,11 +18,9 @@ final class PhysicalDisplayToggleService: ObservableObject {
         observeSleepAndWake()
     }
 
-    private var wakeObservers: [NSObjectProtocol] = []
-
-    /// Set by DisplayManager at launch. The restore below needs a DisplayInfo to read and put
-    /// back a display's HDR switch, and this service otherwise works from CGDirectDisplayIDs.
-    weak var displayManager: DisplayManager?
+    /// The restore below needs a DisplayInfo to read and put back a display's HDR switch, and this
+    /// service otherwise works from CGDirectDisplayIDs.
+    var displayManager: DisplayManager? { DisplayManagerAccessor.shared.manager }
     /// Disconnects and the user's reconnects run one at a time: two disconnects that both
     /// passed the last-screen guard while the DDC hold drained turned every screen off.
     private let connectionQueue = DisplayConnectionQueue()
@@ -119,13 +117,6 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// Every step here logs: issue #33 (a whole-machine freeze on reconnect) had only
     /// WindowServer's side of the story. See docs/display-notes.md (PhysicalDisplayToggleService).
     private nonisolated static let log = Logger("display")
-
-    /// Matches DDCService's threshold so slow operations read the same across categories.
-    private nonisolated static let slowOpThresholdMs = 500.0
-
-    private nonisolated static func millisSince(_ start: DispatchTime) -> Double {
-        Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
-    }
 
     // MARK: - Support gate
 
@@ -234,9 +225,9 @@ final class PhysicalDisplayToggleService: ObservableObject {
             uuid: display.displayUUID,
             displayID: displayID,
             name: display.name,
-            // The size the panel row shows now; pixelWidth is from when the entry was built.
-            width: display.currentDisplayMode?.width ?? display.pixelWidth,
-            height: display.currentDisplayMode?.height ?? display.pixelHeight,
+            // The size the panel row shows now.
+            width: display.currentSize.width,
+            height: display.currentSize.height,
             isBuiltin: display.isBuiltin,
             returnInput: returnInput,
             companions: companions
@@ -248,7 +239,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
         switch result {
         case .success:
             remember(snapshot)
-            PresetService.shared.noteConnectionChange()
+            PresetService.shared.noteChange(of: .connection)
             if fromPreset {
                 await restoreStates(otherStates)
             } else {
@@ -370,7 +361,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
             }
             disconnected.removeAll { $0.uuid == uuid }
             saveDesired()
-            PresetService.shared.noteConnectionChange()
+            PresetService.shared.noteChange(of: .connection)
         } else if case .failure(.timedOut) = result {
             // An enable that lands late would otherwise meet its own record in reconcile and
             // be switched straight back off.
@@ -488,8 +479,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
         // in-flight I2C read and freeze the whole machine with it (issue #33).
         // See docs/display-notes.md (PhysicalDisplayToggleService).
         let releaseDDC = await DDCService.shared.hold()
-        let heldMs = Self.millisSince(waited)
-        if heldMs > Self.slowOpThresholdMs {
+        let heldMs = DDCService.millisSince(waited)
+        if heldMs > DDCService.slowOpThresholdMs {
             Self.log.notice("\(action, privacy: .public) \(displayID, privacy: .public): waited \(Int(heldMs), privacy: .public) ms for DDC to go idle")
         }
         let result: Result<Void, ToggleError> = await CGHelpers.runWithTimeout(
@@ -514,20 +505,20 @@ final class PhysicalDisplayToggleService: ObservableObject {
             // machine, not just Crisp (issue #33). Timed unconditionally for captures.
             let committing = DispatchTime.now()
             let complete = CGCompleteDisplayConfiguration(cfg, .permanently)
-            let commitMs = Self.millisSince(committing)
+            let commitMs = DDCService.millisSince(committing)
             guard complete == .success else {
                 CGCancelDisplayConfiguration(cfg)
                 Self.log.error("\(action, privacy: .public) \(displayID, privacy: .public): commit failed \(complete.rawValue, privacy: .public) after \(Int(commitMs), privacy: .public) ms")
                 return .failure(.configurationFailed(complete))
             }
-            if commitMs > Self.slowOpThresholdMs {
+            if commitMs > DDCService.slowOpThresholdMs {
                 Self.log.notice("slow \(action, privacy: .public) \(displayID, privacy: .public): commit took \(Int(commitMs), privacy: .public) ms")
             }
             return .success(())
         }
         // Not the same as what WindowServer will actually do: on a wrapper timeout this
         // reports failure at ~10000ms while the commit keeps running.
-        let waitedMs = Self.millisSince(waited)
+        let waitedMs = DDCService.millisSince(waited)
         if case .failure = result {
             Self.log.notice("\(action, privacy: .public) \(displayID, privacy: .public): reported failure after \(Int(waitedMs), privacy: .public) ms")
         } else {
@@ -555,21 +546,13 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// doubles as the enabled check. A successful setEnabled transaction is NOT proof: around sleep
     /// transitions it reports success while still disabled (verified live). Only enumeration counts.
     private func verifyBackOnline(uuid displayUUID: String, timeout: TimeInterval = 1.0) async -> Bool {
-        for _ in 0..<max(Int(timeout * 10), 1) {
-            if CGHelpers.onlineDisplay(uuid: displayUUID) != nil { return true }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        return false
+        await CGHelpers.poll(max(Int(timeout * 10), 1)) { CGHelpers.onlineDisplay(uuid: displayUUID) != nil }
     }
 
     /// The disable half of verifyBackOnline, untrustworthy the same way: the transaction
     /// reports what was asked, not what took.
     private func verifyOffline(displayID: CGDirectDisplayID, timeout: TimeInterval) async -> Bool {
-        for _ in 0..<max(Int(timeout * 10), 1) {
-            if !CGHelpers.onlineDisplays().contains(displayID) { return true }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        return false
+        await CGHelpers.poll(max(Int(timeout * 10), 1)) { !CGHelpers.onlineDisplays().contains(displayID) }
     }
 
     /// Battery presence is the lid-independent laptop test for Clamshell Sleep: the built-in
@@ -585,32 +568,10 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// block Clamshell Sleep (see softReconnect). Fixed product/serial so macOS doesn't
     /// re-prompt "what to show" on every blink. nil unless it verifiably comes online.
     private func makeBlinkSleepGuard() async -> CGVirtualDisplay? {
-        let w = 1920, h = 1080
-        let ppi = 110.0
-        let descriptor = CGVirtualDisplayDescriptor()
-        descriptor.sizeInMillimeters = CGSize(width: Double(w) / ppi * 25.4,
-                                              height: Double(h) / ppi * 25.4)
-        descriptor.maxPixelsWide = UInt32(w)
-        descriptor.maxPixelsHigh = UInt32(h)
-        descriptor.name = "Crisp Blink Guard"
-        descriptor.vendorID = VirtualDisplayService.crispVirtualVendorID
-        descriptor.productID = 0xB11C
-        descriptor.serialNum = 0xB11C
-        // DO NOT set queue or color primaries (see VirtualDisplayService.create).
-        guard let vd = CGVirtualDisplay(descriptor: descriptor) else { return nil }
-        let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = false
-        let mode: CGVirtualDisplayMode = CGVirtualDisplayMode(width: UInt(w), height: UInt(h), refreshRate: 60.0)
-        settings.modes = [mode]
-        let applied: Bool = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            vd.apply(settings)
-        }
-        guard applied, vd.displayID != kCGNullDirectDisplay else { return nil }
-        for _ in 0..<20 {
-            if CGHelpers.onlineDisplays().contains(vd.displayID) { return vd }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        return nil
+        guard let vd = try? await VirtualDisplayService.build(
+            name: "Crisp Blink Guard", width: 1920, height: 1080, productID: 0xB11C, serialNumber: 0xB11C,
+            hiDPI: false, modes: [VirtualDisplayService.mode(1920, 1080, rate: 60)]) else { return nil }
+        return await CGHelpers.poll(20) { CGHelpers.onlineDisplays().contains(vd.displayID) } ? vd : nil
     }
 
     // MARK: - Reconcile / Wake restore
@@ -867,10 +828,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
                 self.park(record)
                 // Not proof of recovery (see verifyBackOnline): only enumeration ends the
                 // restore; otherwise move to the next record.
-                for _ in 0..<20 {
-                    if self.phantomAwareActiveDisplayCount() > 0 { return }
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                }
+                if await CGHelpers.poll(20, until: { self.phantomAwareActiveDisplayCount() > 0 }) { return }
             }
         }
     }
@@ -952,30 +910,26 @@ final class PhysicalDisplayToggleService: ObservableObject {
 
     private func setParked(_ record: DisconnectedDisplay?) {
         parked = record
-        if let record, let data = try? JSONEncoder().encode(record) {
-            UserDefaults.standard.set(data, forKey: parkedKey)
+        if let record {
+            UserDefaults.standard.encode(record, forKey: parkedKey)
         } else {
             UserDefaults.standard.removeObject(forKey: parkedKey)
         }
     }
 
     private func loadParked() {
-        guard let data = UserDefaults.standard.data(forKey: parkedKey) else { return }
-        parked = try? JSONDecoder().decode(DisconnectedDisplay.self, from: data)
+        parked = UserDefaults.standard.decoded(parkedKey)
     }
 
     // MARK: - Persistence
 
     private func saveDesired() {
-        guard let data = try? JSONEncoder().encode(disconnected) else { return }
-        UserDefaults.standard.set(data, forKey: desiredKey)
+        UserDefaults.standard.encode(disconnected, forKey: desiredKey)
     }
 
     private func loadDesired() {
-        guard let data = UserDefaults.standard.data(forKey: desiredKey),
-              let decoded = try? JSONDecoder().decode([DisconnectedDisplay].self, from: data)
-        else { return }
-        disconnected = decoded
+        guard let saved: [DisconnectedDisplay] = UserDefaults.standard.decoded(desiredKey) else { return }
+        disconnected = saved
         // Nothing is disconnected yet; this only seeds the "Disconnected" UI. The first
         // refresh after launch re-applies it through reconcile(), where the safety rails are.
     }
@@ -1068,20 +1022,9 @@ extension PhysicalDisplayToggleService {
     /// willSleep and screensDidSleep: a display enabled while macOS takes the screens down
     /// stays off until logout, so the restore stands down until the next wake (#246).
     private func observeSleepAndWake() {
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.noteWake() }
-            })
-        }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.screensAsleep = true }
-            })
-        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in NSWorkspace.wakeNotifications { workspace.onMain(name) { [weak self] in self?.noteWake() } }
+        for name in NSWorkspace.sleepNotifications { workspace.onMain(name) { [weak self] in self?.screensAsleep = true } }
         // Started while the screens sleep (an update or a relaunch at night), Crisp gets no
         // sleep notification and would rescue a display the user disconnected. Every online
         // display reports asleep then, so start as if the notification had come.

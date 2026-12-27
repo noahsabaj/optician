@@ -15,10 +15,11 @@ final class DDCService: @unchecked Sendable {
 
     /// See docs/ddc-notes.md for log categories. Serials never appear in logs.
     private static let log = Logger("ddc")
-    /// Logged at notice above this (#72).
-    private static let slowOpThresholdMs = 500.0
+    /// Logged at notice above this (#72). PhysicalDisplayToggleService shares both, so slow operations read the
+    /// same across categories.
+    static let slowOpThresholdMs = 500.0
 
-    private static func millisSince(_ start: DispatchTime) -> Double {
+    static func millisSince(_ start: DispatchTime) -> Double {
         Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
     }
 
