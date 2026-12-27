@@ -1,16 +1,10 @@
 // Turns one display through the given rotations and back, and prints what every online
 // display looks like after each step: mode, rotation, origin. Also times the call and counts
 // the reconfiguration callbacks it fires (#258).
-//
-//   swiftc -O scripts/rotation-probe.swift -o /tmp/rotation-probe \
-//     -Xlinker -U -Xlinker _SLSSetDisplayRotation
-//   /tmp/rotation-probe <displayID> 90 180 270 0
+// Run: scripts/probe.sh rotation <displayID> 90 180 270 0
 import AppKit
 import CoreGraphics
 import Foundation
-
-@_silgen_name("SLSSetDisplayRotation")
-func SLSSetDisplayRotation(_ display: CGDirectDisplayID, _ rotation: Int32) -> CGError
 
 func online() -> [CGDirectDisplayID] {
     var ids = [CGDirectDisplayID](repeating: 0, count: 16)

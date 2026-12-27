@@ -28,15 +28,16 @@ codesign --verify --strict "$APP"
 echo "==> Built $APP"
 [ "${1:-}" != "--no-install" ] || exit 0
 
-ID=io.github.noahsabaj.optician
-running() { pgrep -f "/Applications/Optician.app/Contents/MacOS/Optician" >/dev/null; }
+DEST=/Applications/Optician.app
+ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")
+running() { pgrep -f "$DEST/Contents/MacOS/Optician" >/dev/null; }
 if running; then
     osascript -e "quit app id \"$ID\"" >/dev/null 2>&1 || true
     for _ in $(seq 20); do running || break; sleep 0.25; done
     if running; then echo "error: Optician is still running; quit it and try again" >&2; exit 1; fi
 fi
-rm -rf /Applications/Optician.app
-ditto "$APP" /Applications/Optician.app
+rm -rf "$DEST"
+ditto "$APP" "$DEST"
 # Right after a quit, macOS can refuse once.
-open /Applications/Optician.app 2>/dev/null || { sleep 2; open /Applications/Optician.app; }
+open "$DEST" 2>/dev/null || { sleep 2; open "$DEST"; }
 echo "==> Optician is in /Applications and running"

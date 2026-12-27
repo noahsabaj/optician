@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for what the Brightness Control row shows. `BrightnessControlRoute`
-/// compiles directly into this test target, so no `@testable import Crisp` is needed.
+/// Headless tests for what the Brightness Control row shows.
 final class BrightnessControlRouteTests: XCTestCase {
     private func row(
         choseSoftware: Bool = false, ddcOff: Bool = false, hdr: Bool = false, ddcAvailable: Bool?,

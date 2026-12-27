@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail if any translatable string lacks a 'translated' unit in a used language.
 
-Run in the release (--publish) path, NOT on PRs: adding an English string is a
-fine PR, but shipping a build where zh-Hans silently falls back to English is not.
+Only advises on a pull request: adding an English string is a fine PR, but shipping
+a build where zh-Hans silently falls back to English is not.
 Mark genuinely English-only strings with "shouldTranslate": false to exclude them.
 
 Usage: check-translations.py [Localizable.xcstrings]

@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for which displays the volume keys drive. `VolumeKeyRouting`
-/// compiles directly into this test target, so no `@testable import Crisp` is needed.
+/// Headless tests for which displays the volume keys drive.
 final class VolumeKeyRoutingTests: XCTestCase {
 
     private let left = VolumeKeyRouting.Candidate(name: "LG HDR 4K (1)", uuid: "LEFT")

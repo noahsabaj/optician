@@ -18,18 +18,10 @@ final class CrispControlImageTests: XCTestCase {
         for (arguments, request) in cases {
             XCTAssertEqual(CrispControlCLIModel.parse(arguments: arguments), .request(request), "\(arguments)")
         }
-        for arguments in [["image", "set", "7", "warmth", "10"], ["image", "set", "7", "invert", "1"],
-                          ["image", "set", "7", "contrast", "high"], ["image", "set", "7", "contrast"]] {
-            XCTAssertEqual(CrispControlCLIModel.parse(arguments: arguments),
-                           .failure("usage: crispctl image set <display> <setting> <value>"), "\(arguments)")
-        }
-    }
-
-    func testParserRejectsNonFiniteImageValues() {
-        for value in ["nan", "inf", "-inf", "1e999"] {
-            let arguments = ["image", "set", "7", "contrast", value]
-            XCTAssertEqual(CrispControlCLIModel.parse(arguments: arguments),
-                           .failure("usage: crispctl image set <display> <setting> <value>"), value)
+        for words in [["warmth", "10"], ["invert", "1"], ["contrast", "high"], ["contrast"],
+                      ["contrast", "nan"], ["contrast", "inf"], ["contrast", "-inf"], ["contrast", "1e999"]] {
+            XCTAssertEqual(CrispControlCLIModel.parse(arguments: ["image", "set", "7"] + words),
+                           .failure("usage: crispctl image set <display> <setting> <value>"), "\(words)")
         }
     }
 

@@ -10,11 +10,14 @@ options:
     - zh-Hant
     - Base
 
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+
 targets:
   Crisp:
     type: application
     platform: macOS
-    deploymentTarget: "14.0"
     sources:
       - path: Crisp
         excludes:
@@ -26,14 +29,12 @@ targets:
         PRODUCT_MODULE_NAME: Crisp
         PRODUCT_BUNDLE_IDENTIFIER: io.github.noahsabaj.optician
         # Without an explicit MARKETING_VERSION the generated Info.plist omits
-        # CFBundleShortVersionString and the app self-reports 1.0.0 forever,
-        # which keeps the update banner visible even on the latest release.
+        # CFBundleShortVersionString and the app self-reports 1.0.0 forever.
         MARKETING_VERSION: "0.2.1"
         CURRENT_PROJECT_VERSION: "3"
         INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_NSHumanReadableCopyright: "Optician, based on Crisp. Free and open source."
         INFOPLIST_KEY_NSAppleEventsUsageDescription: "Optician uses System Events to switch Dark Mode with the system's animated transition."
-        SWIFT_VERSION: "6.0"
         CODE_SIGN_ENTITLEMENTS: Crisp/Crisp.entitlements
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGNING_REQUIRED: YES
@@ -41,7 +42,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Crisp/Crisp-Bridging-Header.h
         # SLSConfigureDisplayEnabled / SLSGetDisplayList live in the private
         # SkyLight.framework (physical display disconnect). SkyLight is already
-        # loaded in-process via AppKit, so mark just these two symbols as
+        # loaded in-process via AppKit, so mark just these symbols as
         # resolved-at-runtime instead of hard-linking a private framework path.
         OTHER_LDFLAGS: "-Wl,-U,_SLSConfigureDisplayEnabled -Wl,-U,_SLSGetDisplayList -Wl,-U,_SLSSetDisplayRotation"
         GENERATE_INFOPLIST_FILE: YES
@@ -49,7 +50,6 @@ targets:
   crispctl:
     type: tool
     platform: macOS
-    deploymentTarget: "14.0"
     sources:
       - path: Sources/crispctl
       - path: Crisp/Models/CrispControlModel.swift
@@ -60,11 +60,9 @@ targets:
       base:
         PRODUCT_NAME: opticianctl
         PRODUCT_MODULE_NAME: crispctl
-        SWIFT_VERSION: "6.0"
   CrispTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: "14.0"
     sources:
       - path: CrispTests
       # Every model compiles without the app around it, except these two.
@@ -72,6 +70,7 @@ targets:
         excludes: [DisplayInfo.swift, DisplayMode.swift]
       - path: Crisp/App/KeepPicturePrompt.swift
       - path: Crisp/Views/EyeChart.swift
+      - path: Crisp/Utilities/BrightnessBoostMath.swift
       - path: Crisp/Utilities/IORegistry.swift
       - path: Crisp/Utilities/MainActorObserver.swift
       - path: Crisp/Utilities/NSScreenExtension.swift
@@ -79,7 +78,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.crisp.tests
         GENERATE_INFOPLIST_FILE: YES
-        SWIFT_VERSION: "6.0"
         TEST_HOST: ""
         BUNDLE_LOADER: ""
 

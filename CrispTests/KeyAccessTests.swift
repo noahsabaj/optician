@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for the brightness key permission state. `KeyAccess` compiles
-/// directly into this test target. The rows are the states measured on macOS 27.3
+/// Headless tests for the brightness key permission state. The rows are the states measured on macOS 27.3
 /// (26C62) on 2026-12-15, see docs/brightness-notes.md (macOS 27.3 permissions).
 final class KeyAccessTests: XCTestCase {
 

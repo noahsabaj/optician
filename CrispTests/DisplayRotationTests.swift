@@ -1,6 +1,5 @@
 import XCTest
 
-/// `DisplayRotation` compiles directly into this test target (no app host).
 final class DisplayRotationTests: XCTestCase {
     func testReadingsMapToTheFourRotations() {
         XCTAssertEqual(DisplayRotation(degrees: 0), .standard)

@@ -37,51 +37,7 @@ Activation calls to try, in this order, and stop at the first that passes the li
 
 ## Window setup
 
-```swift
-@MainActor
-final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelegate {
-    private let displayManager: DisplayManager
-
-    init(displayManager: DisplayManager) {
-        self.displayManager = displayManager
-        super.init(window: nil)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show() {
-        if window == nil { window = makeWindow() }
-        NSApp.activate()                      // the live test picks the call (see Activation)
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    private func makeWindow() -> NSWindow {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-        tabs.addTabViewItem(tab(GeneralTab(), label: "General", symbol: "gearshape"))
-        // Keyboard and Displays the same way.
-        let w = AdvancedSettingsWindow(contentViewController: tabs)
-        w.styleMask = [.titled, .closable]   // fixed size, no resize
-        w.isReleasedWhenClosed = false
-        w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        w.delegate = self
-        if !w.setFrameUsingName("CrispAdvancedSettings") { w.center() }
-        w.setFrameAutosaveName("CrispAdvancedSettings")
-        return w
-    }
-
-    private func tab(_ view: some View, label: String, symbol: String) -> NSTabViewItem {
-        let item = NSTabViewItem(viewController: NSHostingController(rootView: view.environmentObject(displayManager)))
-        item.label = String(localized: String.LocalizationValue(label))
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        return item
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        // A recording in this window must not leave every hotkey suspended.
-        NotificationCenter.default.post(name: .crispStopShortcutRecording, object: nil)
-    }
-}
-```
+The code is `AdvancedSettingsWindowController.swift`: one window with an `NSTabViewController` whose tabs are hosting controllers.
 
 Every view that reads `@EnvironmentObject var displayManager` needs the injection above; the moved settings rows do, and without it they crash. `.fullScreenAuxiliary` is there because the menu panel needed it to show over a full-screen app; `.moveToActiveSpace` alone has only a one-line description in the documentation. The first open centers the window on the main screen; later opens use the saved frame. The existing `windowDidResignKey` handler checks for `MenuPanel` first, so it ignores this window. Any new `NotificationCenter` observer with `queue: .main` wraps its body in `MainActor.assumeIsolated`, as the existing ones in `AppDelegate` do, because Swift 6 does not treat those closures as main actor.
 
@@ -89,17 +45,7 @@ Panel row: the panel does not close by itself on this click, because its resign-
 
 ## Keys and menus
 
-Cmd-W: no source says the stock menu has a Close item for an accessory app, so the window closes itself on Cmd-W:
-
-```swift
-final class AdvancedSettingsWindow: NSWindow {
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers == "w" { performClose(nil); return true }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-```
+Cmd-W: no source says the stock menu has a Close item for an accessory app, so the window (`AdvancedSettingsWindow`) closes itself on Cmd-W.
 
 Cmd-,: a SwiftUI `App` installs a main menu with "Settings…" on Cmd-, even in an accessory app (seen on macOS 27 in the test below). While the new window makes Crisp active, Cmd-, would open the empty `Settings { EmptyView() }` window. The scene must stay, because the `App` body needs one, so replace its menu item: `Settings { EmptyView() }.commands { CommandGroup(replacing: .appSettings) {} }` (typechecked). The empty group removes the item. Since 2026-12-16 the group holds a "Settings…" button on Cmd-, that opens the window, and the menu panel handles Cmd-, as well (PR #338).
 
@@ -107,7 +53,7 @@ Shortcut recorders: the recorder stops on `.crispPanelDidClose`, on `.crispStopS
 
 ## Live test (decides activation)
 
-Pass means all three are true after a real click on "Advanced Settings…" with another app in front: `NSApp.isActive`, `window.isKeyWindow`, and a shortcut records in the Keyboard tab. Run it several times from a desktop Space and from a full-screen Space, on macOS 27 on Didrik's Mac and on 14 and 15 in the tart VMs. Also check Cmd-W, that Cmd-, opens the window, and that closing the window during a recording leaves the existing hotkeys working. Not measured yet: all of this.
+Pass means all three are true after a real click on "Advanced Settings…" with another app in front: `NSApp.isActive`, `window.isKeyWindow`, and a shortcut records in the Keyboard tab. Run it several times from a desktop Space and from a full-screen Space, on macOS 27 on Didrik's Mac and on 14 and 15 in the tart VMs. Also check Cmd-W, that Cmd-, opens the window, and that closing the window during a recording leaves the existing hotkeys working. Activation is settled (see above); the rest was not measured.
 
 ## Evidence on this Mac
 
@@ -115,7 +61,7 @@ One short test program on 2026-11-16, macOS 27.0.1, one run each, started from a
 
 ## Where Crisp deviates and why
 
-None yet. If the live test needs step 4 of Activation, that deviates from the spec and goes to Didrik first.
+The temporary `.regular` activation policy (step 4 of Activation) deviates from the spec. Didrik chose it on 2026-11-18.
 
 ## Layout
 
@@ -125,7 +71,7 @@ Per-item settings for a variable list (one page per external monitor). Apple gui
 
 Window size when tabs differ in height. Apple guidance: the HIG says a settings window "accommodates the size of the current pane", so people do not need to expand it, and says to dim the minimize and maximize buttons, keep a noncustomizable toolbar that marks the active pane, set the title to the pane name, and restore the last pane (https://developer.apple.com/design/human-interface-guidelines/settings). So resizing to fit each pane is the stated behaviour. The HIG does not say which edge stays fixed or whether to animate. The NSTabViewController page does not mention resizing (https://developer.apple.com/documentation/appkit/nstabviewcontroller). The windowResizability page says the default strategy gives Settings windows the contentSize strategy, as read from the page text, where the scene name was lost in extraction (https://developer.apple.com/documentation/swiftui/windowresizability). Community: a toolbar-style NSTabViewController resizes its window with no code when the tab views have Auto Layout constraints, and one override gives a Finder-style animated resize (Stack Overflow answer on macOS 11.1, found through a mirror: https://kiwix.lema.org/stackoverflow.com_en_all_2023-11/questions/27578085/resizing-nswindow-to-match-view-controller-size-in-storyboard). A 1Password community reply says Safari and Apple Notes settings windows resize to each pane and are not user-resizable (https://www.1password.community/discussions/1password/settings-window-not-resizeable/153130/replies/153200). A Reddit post says window resizing can be animated on Tahoe (https://reddit.birdcat.cafe/r/SwiftUI/comments/1l950h1/window_resizing_can_finally_be_animated_on_tahoe); it could not be read, so the claim is unconfirmed. Recommendation for Crisp: resize to fit each pane, as the HIG says, keep one width for all tabs so only the height changes, and keep the top edge fixed so the toolbar does not move (judgement). Check the edge and the animation on 14, 15 and 27 in the live test, because no source settles them. The `.titled, .closable` mask in the window setup already matches the HIG (no minimize or maximize). Evidence strength: resize to fit is Apple guidance; edge and animation are untested and have only community support.
 
-A setting that does not apply now. Apple guidance: the Menus page says "Show people when a menu item is unavailable", usually dimmed, and says a menu with only unavailable items must stay openable so people learn what it holds (https://developer.apple.com/design/human-interface-guidelines/menus). The Toggles page says to show dependencies between checkboxes with alignment and indentation, so a child setting sits under its parent (https://developer.apple.com/design/human-interface-guidelines/toggles). The HIG has no page on disabled states and nothing on explaining why a control is off. Apple apps: System Settings Displays hides options that cannot apply on this Mac or display (Rotation, Arrange, HDR and Brightness automation appear only when the hardware or connection exists) and says "Not all options described here appear for all displays or Mac models" (the Displays support page above). No Apple settings page was found that shows a dimmed control with an explanation. Community: Smashing Magazine says disable a control the user can use later, hide one they never can, and always say why and how to unlock it (https://www.smashingmagazine.com/2024/05/hidden-vs-disabled-ux/). Design systems agree on a short reason, usually a tooltip or helper text (Cloudscape: https://cloudscape.design/patterns/general/disabled-and-read-only-states/). A UX Planet article argues against tooltips on disabled controls (https://uxplanet.org/disabled-buttons-ux-usability-issues-and-how-to-avoid-them-8f2246186e80). Recommendation for Crisp: hide a setting that can never apply on this Mac (Intel, no battery, as today); show it dimmed, below its parent and with one line of secondary text, when it applies to this Mac but waits on another setting or on a display that is not connected now. Prefer a visible line over a tooltip, because the line needs no hover (judgement). Evidence strength: dimming unavailable items is Apple guidance only for menus; hiding what cannot apply is observed in System Settings; the explanation line is community opinion.
+A setting that does not apply now. Apple guidance: the Menus page says "Show people when a menu item is unavailable", usually dimmed, and says a menu with only unavailable items must stay openable so people learn what it holds (https://developer.apple.com/design/human-interface-guidelines/menus). The Toggles page says to show dependencies between checkboxes with alignment and indentation, so a child setting sits under its parent (https://developer.apple.com/design/human-interface-guidelines/toggles). The HIG has no page on disabled states and nothing on explaining why a control is off. Apple apps: System Settings Displays hides options that cannot apply on this Mac or display (Rotation, Arrange, HDR and Brightness automation appear only when the hardware or connection exists) and says "Not all options described here appear for all displays or Mac models" (the Displays support page above). No Apple settings page was found that shows a dimmed control with an explanation. Community: Smashing Magazine says disable a control the user can use later, hide one they never can, and always say why and how to unlock it (https://www.smashingmagazine.com/2024/05/hidden-vs-disabled-ux/). Design systems agree on a short reason, usually a tooltip or helper text (Cloudscape: https://cloudscape.design/patterns/general/disabled-and-read-only-states/). A UX Planet article argues against tooltips on disabled controls (https://uxplanet.org/disabled-buttons-ux-usability-issues-and-how-to-avoid-them-8f2246186e80). Recommendation for Crisp: hide a setting that can never apply on this Mac (Intel, no battery, as today); show it dimmed, below its parent and with one line of secondary text, when it applies to this Mac but waits on another setting or on a display that is not connected now (not taken: `DESIGN.md` hides these too). Prefer a visible line over a tooltip, because the line needs no hover (judgement). Evidence strength: dimming unavailable items is Apple guidance only for menus; hiding what cannot apply is observed in System Settings; the explanation line is community opinion.
 
 ## Sources (accessed 2026-11-16)
 

@@ -29,11 +29,6 @@ jobs:
             echo "::error::Don't change MARKETING_VERSION in project.yml — the maintainer bumps the version at release."
             exit 1
           fi
-      # Lint, enforcing: the baseline is clean, so any violation (warning or
-      # error) fails via --strict. Run locally with `swiftlint lint --strict`;
-      # without full Xcode, SWIFTLINT_DISABLE_SOURCEKIT=1 skips the
-      # SourceKit-backed rules, so CI stays the authoritative check.
-      #
       # The image ships no swiftlint, so install it explicitly (a
       # missing binary used to be swallowed as a silent no-op).
       - name: Install SwiftLint and xcodegen
@@ -49,45 +44,17 @@ jobs:
       # survived to a release.
       - name: Test
         run: make test
-      # The release binary is universal. Code that only compiles on arm64 (an
-      # `#if arch(arm64)` block a caller outside it depends on, how #110 first
-      # failed) breaks the x86_64 slice, and typechecking that slice takes
-      # seconds where the universal build in the job below takes minutes.
       - name: Typecheck the x86_64 slice
         run: make typecheck-x86
-      # Every localization key the code uses must exist in the String Catalog.
-      # SwiftUI coalesces interpolated text into "%@"-style lookup keys, and a
-      # key missing from the catalog silently falls back to English at runtime
-      # (issue class fixed in PR #34). Export what the compiler extracts and
-      # diff it against the catalog. Pre-existing gaps are tracked in the
-      # allowlist next to the script; remove entries as they get fixed. The export
-      # writes the keys it extracts into the catalog, so the committed file is put
-      # back before the check reads it.
-      - name: Check localization keys
-        run: |
-          mkdir -p build && cp Crisp/Resources/Localizable.xcstrings build/Localizable.xcstrings.orig
-          xcodebuild -quiet -exportLocalizations -project Crisp.xcodeproj \
-            -localizationPath build/loc CODE_SIGNING_ALLOWED=NO \
-            SWIFT_EMIT_LOC_STRINGS=YES
-          cp build/Localizable.xcstrings.orig Crisp/Resources/Localizable.xcstrings
-          python3 scripts/check-localization-keys.py build/loc/en.xcloc \
-            Crisp/Resources/Localizable.xcstrings scripts/i18n-missing-allowlist.txt
-      # Blocking everywhere: a translated %d where English has %@ can crash
-      # String(format:) for every user of that language.
-      - name: Translation format specifiers
-        run: python3 scripts/check-format-specifiers.py Crisp/Resources/Localizable.xcstrings
+      - name: Localization
+        run: make loc-check
       # Blocking on pushes to main, advisory on pull requests. A contributor
       # adding an English string is never blocked. But
       # a merge or direct push to main that drops or omits a zh-Hans string now
       # turns main red at once, instead of surfacing later as an aborted
       # release. This is how #34's merge silently lost two volume translations.
       - name: Translation completeness (blocking on main, advisory on PRs)
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            python3 scripts/check-translations.py Crisp/Resources/Localizable.xcstrings
-          else
-            python3 scripts/check-translations.py Crisp/Resources/Localizable.xcstrings || true
-          fi
+        run: make translations || [ "${{ github.event_name }}" != push ]
 
   # The app itself, as `make install` builds it.
   app-build:

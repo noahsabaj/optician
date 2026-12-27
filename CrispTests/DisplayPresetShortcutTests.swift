@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for the preset shortcut field. `DisplayPreset` and `KeyboardShortcut`
-/// compile directly into this test target, so no `@testable import Crisp` is needed.
+/// Headless tests for the preset shortcut field.
 final class DisplayPresetShortcutTests: XCTestCase {
 
     /// Presets saved before the shortcut feature decode with shortcut nil, not fail.

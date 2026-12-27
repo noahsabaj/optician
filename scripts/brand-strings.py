@@ -14,6 +14,7 @@ ABOUT_CRISP = {"Built on Crisp by Didrik Galteland, who did most of the work.", 
 
 
 def branded(text: str) -> str:
+    # The same rule as branded() in CrispControlModes.swift.
     return text.replace("crispctl", "opticianctl").replace("Crisp", "Optician")
 
 

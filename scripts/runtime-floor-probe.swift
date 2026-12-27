@@ -1,11 +1,12 @@
-// Runtime-floor probe for issue #22: checks every private API surface Crisp
-// touches, on whatever macOS it runs on. The compile floor is 14.0, but the
-// dev/release binaries link with `-undefined dynamic_lookup`, so a symbol
-// missing at runtime crashes at FIRST CALL, not at launch; this probe resolves
-// each one explicitly and prints a PASS/FAIL table instead.
+// Runtime-floor probe for issue #22: checks the private API Crisp touches, on whatever macOS it runs
+// on. The compile floor is 14.0, but a symbol missing at runtime fails at FIRST CALL, not at launch;
+// this resolves each one and prints a PASS/FAIL table instead. The functions come from the source:
+//
+//   names=$( (git grep -hoE '"(CGS|SLS|DisplayServices|CoreDisplay_)[A-Za-z0-9_]+"' -- Crisp | tr -d '"'
+//     sed -nE 's/^extern .* ((CGS|SLS|IOAV)[A-Za-z0-9_]+)\(.*/\1/p' Crisp/Crisp-Bridging-Header.h) | sort -u)
 //
 // Build (any Mac):  swiftc -O -target arm64-apple-macos14.0 scripts/runtime-floor-probe.swift -o runtime-floor-probe
-// Run inside the target-OS VM or machine:  ./runtime-floor-probe
+// Run inside the target-OS VM or machine:  ./runtime-floor-probe $names
 // Exit code: number of FAILs (0 = floor holds).
 import AppKit
 
@@ -17,65 +18,22 @@ func check(_ name: String, _ ok: Bool, note: String = "") {
     print("[\(mark)] \(name)\(note.isEmpty ? "" : "  (\(note))")")
 }
 
-func dlopenCheck(_ path: String) -> UnsafeMutableRawPointer? {
-    let h = dlopen(path, RTLD_LAZY)
-    check("dlopen \(path)", h != nil)
-    return h
-}
-
-func symCheck(_ handle: UnsafeMutableRawPointer?, _ symbol: String) {
-    guard let handle else { check("dlsym \(symbol)", false, note: "framework missing"); return }
-    check("dlsym \(symbol)", dlsym(handle, symbol) != nil)
+func framework(_ path: String) {
+    check("dlopen \(path)", dlopen("/System/Library/\(path)", RTLD_LAZY) != nil)
 }
 
 let version = ProcessInfo.processInfo.operatingSystemVersion
 print("macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)")
 print(String(repeating: "-", count: 60))
 
-// MARK: DisplayServices (brightness get/set/observe, ambient light)
-let ds = dlopenCheck("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices")
-for sym in [
-    "DisplayServicesGetBrightness",
-    "DisplayServicesSetBrightness",
-    "DisplayServicesRegisterForBrightnessChangeNotifications",
-    "DisplayServicesUnregisterForBrightnessChangeNotifications",
-    "DisplayServicesAmbientLightCompensationEnabled",
-    "DisplayServicesEnableAmbientLightCompensation",
-] { symCheck(ds, sym) }
-
-// MARK: CoreDisplay (user brightness read)
-let cd = dlopenCheck("/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay")
-symCheck(cd, "CoreDisplay_Display_GetUserBrightness")
-
-// MARK: SkyLight (appearance theme)
-let sl = dlopenCheck("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight")
-for sym in [
-    "SLSGetAppearanceThemeLegacy",
-    "SLSSetAppearanceThemeLegacy",
-    "SLSSetAppearanceThemeNotifying",
-    // Bridging-header externs resolved via dynamic_lookup at first call:
-    "SLSConfigureDisplayEnabled",
-    "SLSGetDisplayList",
-] { symCheck(sl, sym) }
-
-// MARK: CoreGraphics/SkyLight CGS externs from the bridging header
-for sym in [
-    "CGSConfigureDisplayMode",
-    "CGSMainConnectionID",
-    "CGSGetNumberOfDisplayModes",
-    "CGSGetDisplayModeDescriptionOfLength",
-] { check("dynamic_lookup \(sym)", dlsym(dlopen(nil, RTLD_LAZY), sym) != nil) }
-
-// MARK: IOAVService (Apple Silicon DDC; CoreDisplay exports these)
-for sym in [
-    "IOAVServiceCreate",
-    "IOAVServiceCreateWithService",
-    "IOAVServiceReadI2C",
-    "IOAVServiceWriteI2C",
-] { check("dynamic_lookup \(sym)", dlsym(dlopen(nil, RTLD_LAZY), sym) != nil) }
+// MARK: Functions
+for name in ["DisplayServices", "SkyLight", "CoreBrightness", "MonitorPanel"] {
+    framework("PrivateFrameworks/\(name).framework/\(name)")
+}
+framework("Frameworks/CoreDisplay.framework/CoreDisplay")
+for symbol in CommandLine.arguments.dropFirst() { check(symbol, dlsym(dlopen(nil, RTLD_LAZY), symbol) != nil) }
 
 // MARK: CoreBrightness (Night Shift / True Tone)
-_ = dlopenCheck("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness")
 let cbClient = NSClassFromString("CBBlueLightClient") as? NSObject.Type
 check("class CBBlueLightClient", cbClient != nil)
 if let cls = cbClient {
@@ -91,7 +49,6 @@ check("class CBTrueToneClient", NSClassFromString("CBTrueToneClient") != nil)
 print("[info] class NSGlobalPreferenceTransition: \(NSClassFromString("NSGlobalPreferenceTransition") != nil ? "present" : "absent")")
 
 // MARK: MonitorPanel (HDR mode toggle, display presets)
-_ = dlopenCheck("/System/Library/PrivateFrameworks/MonitorPanel.framework/MonitorPanel")
 let mpMgr = NSClassFromString("MPDisplayMgr") as? NSObject.Type
 check("class MPDisplayMgr", mpMgr != nil)
 if let mgr = mpMgr?.init() {
@@ -118,8 +75,9 @@ if let mgr = mpMgr?.init() {
     }
 }
 
-// MARK: CGVirtualDisplay (virtual displays)
-for cls in ["CGVirtualDisplayDescriptor", "CGVirtualDisplayMode", "CGVirtualDisplaySettings", "CGVirtualDisplay"] {
+// MARK: Classes: virtual displays, color modes, the banner's glass
+for cls in ["CGVirtualDisplayDescriptor", "CGVirtualDisplayMode", "CGVirtualDisplaySettings", "CGVirtualDisplay",
+            "CADisplay", "CAFilter", "CABackdropLayer", "CASDFLayer", "CASDFElementLayer", "CASDFOutputEffect"] {
     check("class \(cls)", NSClassFromString(cls) != nil)
 }
 

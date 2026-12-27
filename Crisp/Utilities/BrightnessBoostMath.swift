@@ -1,8 +1,6 @@
-// Crisp/Utilities/BrightnessBoostMath.swift
 import Foundation
 
-/// Mapping logic for Extra Brightness (EDR upscaling). Free of AppKit so
-/// scripts/check-boost-math.swift can compile it standalone.
+/// Mapping logic for Extra Brightness (EDR upscaling).
 enum BrightnessBoostMath {
     static let hdrReadyThreshold = 1.05
     /// Used instead of the target factor while not HDR-ready: content slightly above 1.0

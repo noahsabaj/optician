@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.png" width="128" alt="Optician icon">
+<img src="Crisp/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="Optician icon">
 
 # Optician
 

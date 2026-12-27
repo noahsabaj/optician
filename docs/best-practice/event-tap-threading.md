@@ -98,21 +98,6 @@ Secure Input: Not confirmed. I found no source on how Secure Event Input affects
 
 Tap stacking: Source: the header says a tap can be placed at head or tail of the list (`.headInsertEventTap` is what Crisp uses, line 96). I found no Apple statement about what a slow tap does to other taps. Inference: since the tap is at the head of the session list and consuming, a slow callback delays the other taps' events too.
 
-## What the callback reads today (BrightnessKeyService.swift)
-
-The callback is `brightnessKeyEventCallback` (lines 9 to 18) calling `handleEventFromCallback` (lines 224 to 290). Everything below is read or written through `MainActor.assumeIsolated` (lines 245, 297, 317, 339), which is only valid while the tap sits on the main run loop (comment at line 296).
-
-1. `heardEvent`, a main-actor `var`, is written on the first event (lines 245 to 250). It is read by the `access` property (line 52) to decide whether the 27.3 "Choose Apps" warning shows.
-2. For a brightness press (`routeBrightnessPress`, lines 293 to 333): `explicitTargets()` (lines 297 and 373 to 385) reads `DisplayManagerAccessor.shared.displays` (line 374), `SettingsService.shared.brightnessKeyTarget` (line 375), `SettingsService.shared.brightnessKeySelectedDisplayUUIDs` (line 379) and each display's `displayUUID` (line 380). Whether it is non-nil decides the consume at lines 298 to 304.
-3. Still in `routeBrightnessPress`: `NSEvent.mouseLocation` (line 306), `NSScreen.screens` and each screen's `frame` (line 307), `screen.displayIDIfKnown` (line 308), then `DisplayManagerAccessor.shared.displays` matched by `displayID` (line 318) and `display.isBuiltin` (line 320). That decides the consume at lines 322 to 332.
-4. For a volume or mute press (`routeVolumePress`, lines 337 to 369): `VolumeService.shared.volumeKeyTargets(in: DisplayManagerAccessor.shared.displays)` (lines 339 to 341), whose consume decision is `targets.first` being non-nil (line 342). Inside it (VolumeService.swift lines 146 to 176) it reads each display's `isBuiltin`, `volumeSupported`, `name` and `displayUUID`, the CoreAudio default output device, its transport type, device UID, name and whether it has a system volume control, the display UUID cache keyed by audio device UID, and `SettingsService.shared.volumeKeyTarget` and `volumeKeySelectedDisplayUUIDs` (lines 173 and 174). The CoreAudio reads are system calls, so they are the costliest part to keep in the callback.
-5. State the callback reads that is not main-actor: `event.flags` (lines 294 and 345), the key code and the media key `data1` from the event itself (lines 255, 275 to 277), and the `nonisolated` constants (lines 59 to 69). These need no snapshot.
-6. The disabled-event branch (lines 231 to 242) touches `disabledAt`, `stop()` and `retryUntilArmed()` only inside `DispatchQueue.main.async`, so it already hands off correctly. `stop()` would need to stop the tap thread's run loop (see below).
-
-What the snapshot must hold: the display list reduced to display id, UUID, built-in flag, `volumeSupported`, name, global bounds in Core Graphics coordinates and a per-display "controllable" flag; the brightness target and its selected UUID set; the volume target and its selected UUID set; and the result of the volume routing decision, or the audio facts it needs (the default output's display UUID or name, whether it is display audio, whether it has a system volume). The brightness decision after the snapshot is: explicit targets non-empty, so consume; otherwise the display under the pointer is a controllable external, so consume; otherwise pass through.
-
-Lifecycle notes for the tap thread (Inference): create the tap on the main thread as now, so the permission result and the retry loop stay where they are; add the run loop source on the tap thread, and enable and disable the tap there, as MediaKeyTap does with `CFRunLoopPerformBlock` on its loop (source 11). `stop()` must remove the source, stop the run loop (`CFRunLoopStop`) and let the thread finish before `selfRetained` is released (line 135), because the C callback holds the unretained context pointer.
-
 ## What I could not confirm
 
 The callback timeout in seconds: no Apple page, header or forum answer gives it.

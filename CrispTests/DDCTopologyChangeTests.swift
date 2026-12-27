@@ -1,12 +1,11 @@
 import XCTest
 import CoreGraphics
 
-/// `DDCTopologyChange` compiles directly into this test target, so no
-/// `@testable import Crisp` is needed.
 final class DDCTopologyChangeTests: XCTestCase {
     private let aoc = "1050/12345/0/IOService:/AppleARMPE/dcp0"
     private let dell = "4268/16843/9911/IOService:/AppleARMPE/dcp1"
 
+    /// A rearrangement in System Settings, for one, is a .movedFlag with no identity change.
     func testUnchangedChannelsAreLeftAlone() {
         let map: [CGDirectDisplayID: String] = [1: aoc, 2: dell]
         XCTAssertTrue(DDCTopologyChange.changedChannels(previous: map, current: map).isEmpty)
@@ -31,14 +30,6 @@ final class DDCTopologyChangeTests: XCTestCase {
         XCTAssertEqual(
             DDCTopologyChange.changedChannels(previous: previous, current: current),
             [1, 2]
-        )
-    }
-
-    /// A rearrangement in System Settings is a .movedFlag with no identity change.
-    func testRearrangingDisplaysInvalidatesNothing() {
-        let previous: [CGDirectDisplayID: String] = [1: aoc, 2: dell]
-        XCTAssertTrue(
-            DDCTopologyChange.changedChannels(previous: previous, current: previous).isEmpty
         )
     }
 

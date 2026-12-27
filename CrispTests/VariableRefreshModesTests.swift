@@ -1,8 +1,7 @@
 import XCTest
 
-/// Headless tests for the VRR duplicate-pair detector (#31). `VariableRefreshModes`
-/// compiles directly into this test target. Fixtures mirror real hardware: a VRR panel
-/// with duplicate usable pairs per rate, and a fixed-rate panel with none.
+/// Headless tests for the VRR duplicate-pair detector (#31). Fixtures mirror real hardware: a VRR panel with
+/// duplicate usable pairs per rate, and a fixed-rate panel with none.
 final class VariableRefreshModesTests: XCTestCase {
 
     private func record(_ id: Int32, _ w: Int, _ h: Int, freq: Int, density: Float = 1.0,

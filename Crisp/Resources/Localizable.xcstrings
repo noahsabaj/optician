@@ -885,22 +885,6 @@
         }
       }
     },
-    "Monitor Control" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示器控制"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示器控制"
-          }
-        }
-      }
-    },
     "Reading the inputs from the monitor…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1301,9 +1285,6 @@
         }
       }
     },
-    "×" : {
-      "shouldTranslate" : false
-    },
     "∞" : {
       "shouldTranslate" : false
     },
@@ -1387,23 +1368,6 @@
         }
       }
     },
-    "All Profiles" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全部配置文件"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全部描述檔"
-          }
-        }
-      }
-    },
     "Applies a preset saved in Crisp, the same as clicking it in the menu." : {
       "localizations" : {
         "en" : {
@@ -1481,7 +1445,7 @@
       }
     },
     "Arrange Displays" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1498,7 +1462,7 @@
       }
     },
     "Arrangement" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1510,23 +1474,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "排列方式"
-          }
-        }
-      }
-    },
-    "Auto" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自動"
           }
         }
       }
@@ -1575,23 +1522,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動調整亮度"
-          }
-        }
-      }
-    },
-    "Beta" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测试版"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測試版"
           }
         }
       }
@@ -1694,6 +1624,7 @@
       }
     },
     "Brightness Down" : {
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1867,6 +1798,7 @@
       }
     },
     "Brightness Up" : {
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1974,22 +1906,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇圖像與顏色"
-          }
-        }
-      }
-    },
-    "Click anywhere on the screen to pick a color…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在屏幕上任意位置点击以选取颜色…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在螢幕上任意位置按一下以選取顏色…"
           }
         }
       }
@@ -2204,23 +2120,6 @@
         }
       }
     },
-    "Create automatically at launch" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动时自动创建"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟動時自動建立"
-          }
-        }
-      }
-    },
     "Create" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2233,23 +2132,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "建立"
-          }
-        }
-      }
-    },
-    "Create Preset" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创建预设"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "建立預設組"
           }
         }
       }
@@ -2456,7 +2338,7 @@
       }
     },
     "Dark Mode" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2473,7 +2355,7 @@
       }
     },
     "Day" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2653,40 +2535,6 @@
         }
       }
     },
-    "Display Mode" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示模式"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示模式"
-          }
-        }
-      }
-    },
-    "Display Name" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示器名称"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示器名稱"
-          }
-        }
-      }
-    },
     "Display not found." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2731,23 +2579,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯…"
-          }
-        }
-      }
-    },
-    "Enable high-resolution scaling" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启用高分辨率缩放"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟用高解析度縮放"
           }
         }
       }
@@ -3026,7 +2857,7 @@
       }
     },
     "Gaming" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3298,22 +3129,6 @@
         }
       }
     },
-    "Highest" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最高"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最高"
-          }
-        }
-      }
-    },
     "Icon" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3347,7 +3162,7 @@
       }
     },
     "Image Adjustment" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3455,23 +3270,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保持亮度偏移"
-          }
-        }
-      }
-    },
-    "Keyboard Shortcuts" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "键盘快捷键"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "鍵盤快速鍵"
           }
         }
       }
@@ -3766,41 +3564,8 @@
         }
       }
     },
-    "Lowest" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最低"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最低"
-          }
-        }
-      }
-    },
-    "Main" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "主显示器"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "主要顯示器"
-          }
-        }
-      }
-    },
     "Mirror" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3828,40 +3593,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更多空間"
-          }
-        }
-      }
-    },
-    "Most sizes are scaled and look slightly soft" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "多数尺寸经过缩放，会略显模糊"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "多數尺寸經過縮放，會略顯模糊"
-          }
-        }
-      }
-    },
-    "My Preset" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "我的预设"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "我的預設組"
           }
         }
       }
@@ -3899,7 +3630,7 @@
       }
     },
     "Night" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3916,7 +3647,7 @@
       }
     },
     "Night Shift" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4012,23 +3743,6 @@
         }
       }
     },
-    "Notch" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刘海"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "瀏海"
-          }
-        }
-      }
-    },
     "Off" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4041,23 +3755,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關"
-          }
-        }
-      }
-    },
-    "OK" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "好"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "好"
           }
         }
       }
@@ -4090,23 +3787,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在系統設定中打開"
-          }
-        }
-      }
-    },
-    "Opens a page where you can buy me a coffee" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开可以请我喝咖啡的页面"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打開可以請我喝咖啡的頁面"
           }
         }
       }
@@ -4144,7 +3824,7 @@
       }
     },
     "Personal" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4259,7 +3939,7 @@
       }
     },
     "Presets" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4271,23 +3951,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設組"
-          }
-        }
-      }
-    },
-    "Profile" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配置文件"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "描述檔"
           }
         }
       }
@@ -4346,23 +4009,6 @@
         }
       }
     },
-    "Quit" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "退出"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "結束"
-          }
-        }
-      }
-    },
     "Quit Crisp" : {
       "localizations" : {
         "en" : {
@@ -4381,22 +4027,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "結束 Optician"
-          }
-        }
-      }
-    },
-    "Recommended" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "推荐"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "建議"
           }
         }
       }
@@ -4754,23 +4384,6 @@
         }
       }
     },
-    "Set %@ as Main Display" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将 %@ 设为主显示器"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將 %@ 設為主要顯示器"
-          }
-        }
-      }
-    },
     "Set ${display} to ${brightness} %" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5076,7 +4689,7 @@
       }
     },
     "Settings" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5093,7 +4706,7 @@
       }
     },
     "Shortcut" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5254,22 +4867,6 @@
         }
       }
     },
-    "Switch failed, please try again" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换失败，请重试"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切換失敗，請重試"
-          }
-        }
-      }
-    },
     "Syncing with built-in display brightness" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5368,7 +4965,7 @@
       }
     },
     "Toggle HiDPI" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5385,7 +4982,7 @@
       }
     },
     "Tools" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5402,7 +4999,7 @@
       }
     },
     "True Tone" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5626,9 +5223,6 @@
         }
       }
     },
-    "v%@" : {
-      "shouldTranslate" : false
-    },
     "Value" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5729,6 +5323,7 @@
       }
     },
     "Volume Down" : {
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5745,6 +5340,7 @@
       }
     },
     "Volume Up" : {
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5761,6 +5357,7 @@
       }
     },
     "Mute" : {
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5793,7 +5390,7 @@
       }
     },
     "Work" : {
-      "extractionState" : "stale",
+      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {

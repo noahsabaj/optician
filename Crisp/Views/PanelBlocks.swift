@@ -75,7 +75,7 @@ struct BlockHost<Content: View>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
             // Top-glue: pin to .top so NSHostingView doesn't center a nested curtain's shorter mid-reveal
             // content (the top row drifts). Do not add .fixedSize: it defeats this fill.
-            // Measured: see docs/ui-notes.md (PanelBlocks: BlockHost top-glue)
+            // Measured: see docs/panel-resize.md (hostSlack)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

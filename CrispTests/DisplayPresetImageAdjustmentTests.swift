@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for the preset Image Adjustment capture (#188). `DisplayPreset` and
-/// `GammaAdjustment` compile directly into this test target.
+/// Headless tests for the preset Image Adjustment capture (#188).
 final class DisplayPresetImageAdjustmentTests: XCTestCase {
 
     /// Presets saved before the capture existed must not start controlling Image Adjustment.

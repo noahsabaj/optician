@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for the recorded-shortcut model. `KeyboardShortcut` compiles directly
-/// into this test target, so no `@testable import Crisp` is needed.
+/// Headless tests for the recorded-shortcut model.
 final class KeyboardShortcutTests: XCTestCase {
 
     // NSEvent.ModifierFlags raw bits, mirrored from the model's private constants.

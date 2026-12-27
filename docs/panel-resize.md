@@ -209,8 +209,11 @@ Each block's `NSHostingView` canvas is 1200pt taller than its content height.
 `BlockHost`'s top-glue (`.frame(maxHeight: .infinity, alignment: .top)`) only
 engages, and pins content to the top, when the content model is shorter than
 the canvas; without slack, `NSHostingView` positions by the shorter mid-reveal
-presentation instead, which centers the reveal and drops its top on open. A
-single fixed canvas for the whole panel (the pre-split-canvas design) got this
+presentation instead, which centers the reveal: the block's top row drops and
+floats back up as the curtain expands. Pinned to the top, the excess spills off
+the bottom, where the block's own clip hides it. Do not add `.fixedSize` to
+`BlockHost`: it collapses the frame to the content's natural size and defeats
+the fill. A single fixed canvas for the whole panel (the pre-split-canvas design) got this
 for free; the split canvas needs it sized per block.
 
 ### StatusItemHighlight
@@ -237,6 +240,4 @@ Spike app (`Spike2`, scratchpad, not in repo) validated the block machinery:
 off-curve. The static-window migration was validated in Crisp itself under
 forensic logging: spam sessions with rapid mid-flight reversals produced zero
 missed ticks and no off-curve steps, and hand-testing on a 165Hz display could
-no longer provoke a jump. The MenuBarExtra control spike (`Spike`) documents
-that the standard path jumps on this hardware, closing the question of
-migrating onto MenuBarExtra.
+no longer provoke a jump.

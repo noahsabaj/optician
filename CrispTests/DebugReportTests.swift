@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for the Copy Debug Info text. `DebugReport` compiles directly into this
-/// test target, so no `@testable import Crisp` is needed.
+/// Headless tests for the Copy Debug Info text.
 final class DebugReportTests: XCTestCase {
 
     func testListsVersionsDisplaysAndLog() {

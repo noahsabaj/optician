@@ -44,7 +44,7 @@ On quit, overlays are simply dropped (they die with the process). HDR mode is le
 
 ## BrightnessBoostMath
 
-`BrightnessBoostMath` is the pure mapping layer behind Extra Brightness, kept free of AppKit so `scripts/check-boost-math.swift` can compile it standalone.
+`BrightnessBoostMath` is the pure mapping layer behind Extra Brightness, with tests of its own.
 
 `sliderMax` treats `potentialHeadroom` at or below 1.05 as noise, not real EDR capability, and leaves the slider ceiling at 100 there. Above it, the ceiling is capped at 200% of the native range: this gives the boost region the same track length as 0-100%, so the exponential factor mapping below spends whatever real headroom the panel has perceptually evenly across that fixed length instead of a wildly different length per display.
 

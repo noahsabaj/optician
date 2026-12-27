@@ -1,7 +1,6 @@
 import XCTest
 
-/// Headless tests for the brightness/volume key stops. `BrightnessKeySteps` compiles
-/// directly into this test target, so no `@testable import Crisp` is needed.
+/// Headless tests for the brightness/volume key stops.
 final class BrightnessKeyStepsTests: XCTestCase {
 
     /// A value already on a stop moves a whole step, not a hair.
