@@ -1413,7 +1413,6 @@
       }
     },
     "Arrange Displays" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1430,7 +1429,6 @@
       }
     },
     "Arrangement" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1592,7 +1590,6 @@
       }
     },
     "Brightness Down" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1766,7 +1763,6 @@
       }
     },
     "Brightness Up" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2306,7 +2302,6 @@
       }
     },
     "Dark Mode" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2323,7 +2318,6 @@
       }
     },
     "Day" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2600,7 +2594,6 @@
       }
     },
     "Extra Brightness" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2825,7 +2818,6 @@
       }
     },
     "Gaming" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3130,7 +3122,6 @@
       }
     },
     "Image Adjustment" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3517,7 +3508,6 @@
       }
     },
     "Mirror" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3582,7 +3572,6 @@
       }
     },
     "Night" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3599,7 +3588,6 @@
       }
     },
     "Night Shift" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3776,7 +3764,6 @@
       }
     },
     "Personal" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3809,7 +3796,6 @@
       }
     },
     "Picture" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3891,7 +3877,6 @@
       }
     },
     "Presets" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4304,22 +4289,6 @@
         }
       }
     },
-    "Saving…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在保存…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在儲存…"
-          }
-        }
-      }
-    },
     "Selected displays only" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4641,7 +4610,6 @@
       }
     },
     "Settings" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4658,7 +4626,6 @@
       }
     },
     "Shortcut" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4900,7 +4867,6 @@
       }
     },
     "Toggle Built-in Display" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4917,7 +4883,6 @@
       }
     },
     "Toggle HiDPI" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4934,7 +4899,6 @@
       }
     },
     "Tools" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4951,7 +4915,6 @@
       }
     },
     "True Tone" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5275,7 +5238,6 @@
       }
     },
     "Volume Down" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5292,7 +5254,6 @@
       }
     },
     "Volume Up" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5309,7 +5270,6 @@
       }
     },
     "Mute" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5342,7 +5302,6 @@
       }
     },
     "Work" : {
-      "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
