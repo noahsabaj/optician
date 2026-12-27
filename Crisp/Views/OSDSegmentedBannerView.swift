@@ -7,25 +7,14 @@ import SwiftUI
 struct OSDSegmentedBannerView: View {
     @ObservedObject var model: OSDBannerModel
 
-    private static let glyphLeading: CGFloat = 16.25
+    static let glyphLeading: CGFloat = 16.25
     private static let barLeading: CGFloat = 62.5
     /// Suns are centred; speakers align on their leading edge so the speaker stays put as waves come and go.
     private static let sunCentre: CGFloat = 36.25
     private static let rowOffset: CGFloat = -0.25
     private static let emptyLift = 28.0 / 255
 
-    /// Drawn at the capsule's final size and scaled with it, as the system's content shrinks on exit; laid
-    /// out at each size, the fixed bar slides into the right end.
     var body: some View {
-        GeometryReader { geometry in
-            row
-                .frame(width: OSDBannerView.size.width, height: OSDBannerView.size.height)
-                .scaleEffect(geometry.size.width / OSDBannerView.size.width)
-                .frame(width: geometry.size.width, height: geometry.size.height)
-        }
-    }
-
-    private var row: some View {
         HStack(spacing: 0) {
             // Glyphs differ in size, so a level change inside an animation slid the new one in from the old
             // one's place; the system swaps in place. The bounce is its own effect and still runs.
@@ -38,6 +27,7 @@ struct OSDSegmentedBannerView: View {
         }
         .offset(y: Self.rowOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .scaledWithCapsule()
     }
 
     private var kind: OSDSegmentedLevel.Kind { model.image.segmentedKind }
@@ -59,19 +49,7 @@ struct OSDSegmentedBannerView: View {
     /// The pointer turns the segments into the live slider, as on 27.0.
     @ViewBuilder private var bar: some View {
         if model.hovering {
-            Slider(value: Binding(get: { model.level },
-                                  set: { level in
-                                      // A drag to an end bounces the glyph, as a key press does.
-                                      if OSDSegmentedLevel.bounces(wasUp: true, from: kind, model.level, to: kind, level) {
-                                          model.bounce += 1
-                                      }
-                                      model.level = level
-                                      model.slide?(level)
-                                  }),
-                   in: 0...1)
-                .controlSize(.small)
-                .tint(.white)
-                .environment(\.controlActiveState, .key)
+            OSDSlider(model: model)
         } else {
             ZStack(alignment: .leading) {
                 SegmentsShape()

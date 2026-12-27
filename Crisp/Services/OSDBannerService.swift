@@ -117,7 +117,6 @@ final class OSDBannerService {
             panel.model.level = newLevel
         }
         panel.model.slide = { [weak self] fraction in self?.onSlide?(displayID, image, fraction) }
-        panel.model.dismiss = { [weak panel] in panel?.dismiss() }
         panel.reveal(at: Self.frame(on: screen, centredOn: anchorMidX(on: screen)))
         light()
     }
@@ -130,7 +129,6 @@ final class OSDBannerService {
         panel.model.title = title
         panel.model.detail = detail
         panel.model.slide = nil
-        panel.model.dismiss = { [weak panel] in panel?.dismiss() }
         panel.reveal(at: Self.frame(on: screen, centredOn: anchorMidX(on: screen)))
         light()
     }
