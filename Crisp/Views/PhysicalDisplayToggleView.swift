@@ -197,16 +197,7 @@ struct DisconnectedSwitchRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(record.name)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text("Disconnected")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                .opacity(0.5)
+                DisplayTitle(name: record.name, detail: Text("Disconnected")).opacity(0.5)
                 Spacer()
                 ConnectionSwitch(name: record.name, uuid: record.uuid, isConnected: false) {
                     await displayManager.reconnect(uuid: record.uuid)

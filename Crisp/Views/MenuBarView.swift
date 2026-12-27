@@ -481,6 +481,25 @@ struct SettingsView: View {
 
 // MARK: - DisplayRowView
 
+/// A display's name with a line about it.
+struct DisplayTitle: View {
+    let name: String
+    let detail: Text?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(name)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            detail?
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
 struct DisplayRowView: View {
     @ObservedObject var display: DisplayInfo
     @EnvironmentObject var displayManager: DisplayManager
@@ -515,18 +534,7 @@ struct DisplayRowView: View {
         let subtitle = display.currentDisplayMode.map { Self.subtitle($0, in: display.availableModes) }
         let showsSwitch = showsSwitch
         return HStack {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(display.name)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            DisplayTitle(name: display.name, detail: subtitle.map { Text($0) })
             Spacer()
             if showsSwitch {
                 connectionSwitch.hidden()
