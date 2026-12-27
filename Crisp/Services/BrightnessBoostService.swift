@@ -8,8 +8,6 @@ import CoreGraphics
 final class BrightnessBoostService {
     static let shared = BrightnessBoostService()
 
-    private var manager: NSObject? { MonitorPanelManager.shared }
-
     /// Animates DisplayInfo.maxBrightness for the slider range glide and hosts collapseAndDisable, so a rapid
     /// re-enable cancels either.
     private var maxAnimators: [CGDirectDisplayID: BrightnessAnimator] = [:]
@@ -151,7 +149,7 @@ final class BrightnessBoostService {
             collapsingDisplays.remove(display.displayID)
             var switchedHDRForThisAttempt: (uuid: String, token: UUID)?
             if !display.isBuiltin, potentialHeadroom(for: display.displayID) <= 1.05 {
-                guard let targetUUID = uniqueDisplayUUID(for: display),
+                guard let targetUUID = CGHelpers.uuidString(for: display.displayID),
                       supportsHDRMode(display.displayID) else { return false }
                 let requestToken = UUID()
                 hdrRequestTokens[display.displayID] = requestToken
@@ -348,35 +346,20 @@ final class BrightnessBoostService {
     /// Externals only (the built-in never shows the HDR row, as in System Settings) that MonitorPanel reports HDR-capable.
     func isEligibleForHDRToggle(_ display: DisplayInfo) -> Bool {
         let displayID = display.displayID
-        return CGDisplayIsOnline(displayID) != 0
-            && CGDisplayIsBuiltin(displayID) == 0
-            && supportsHDRMode(displayID)
+        return CGHelpers.isOnline(displayID) && !CGHelpers.isBuiltin(displayID) && supportsHDRMode(displayID)
     }
 
-    /// Read live from MPDisplay; not persisted, the OS remembers it.
-    func isHDREnabled(for display: DisplayInfo) -> Bool {
-        guard let d = mpDisplay(for: display.displayID) else { return false }
-        return (d.value(forKey: "preferHDRModes") as? Bool) == true
+    /// The HDR switch, read live: the OS remembers it, so Crisp does not. nil for a display without one.
+    func hdrState(for display: DisplayInfo) -> Bool? {
+        guard isEligibleForHDRToggle(display) else { return nil }
+        return MonitorPanelManager.display(for: display.displayID)?.value(forKey: "preferHDRModes") as? Bool
     }
 
-    func hdrState(for display: DisplayInfo, expectedUUID: String) -> Bool? {
-        guard display.displayUUID.caseInsensitiveCompare(expectedUUID) == .orderedSame,
-              isEligibleForHDRToggle(display),
-              let d = mpDisplay(for: display.displayID) else { return nil }
-        return d.value(forKey: "preferHDRModes") as? Bool
-    }
+    func isHDREnabled(for display: DisplayInfo) -> Bool { hdrState(for: display) == true }
 
-    func mutationHDRState(for display: DisplayInfo, expectedUUID: String) -> Bool? {
-        guard uniqueDisplayUUID(for: display)?.caseInsensitiveCompare(expectedUUID) == .orderedSame,
-              isEligibleForHDRToggle(display),
-              let d = mpDisplay(for: display.displayID) else { return nil }
-        return d.value(forKey: "preferHDRModes") as? Bool
-    }
-
-    func uniqueDisplayUUID(for display: DisplayInfo) -> String? {
-        let displayID = display.displayID
-        guard CGDisplayIsOnline(displayID) != 0 else { return nil }
-        return CGHelpers.uuidString(for: displayID)
+    /// Whether `displayID` still is the display with this UUID: macOS can hand an ID to another one during a wait.
+    static func isDisplay(_ uuid: String, _ displayID: CGDirectDisplayID) -> Bool {
+        CGHelpers.uuidString(for: displayID)?.caseInsensitiveCompare(uuid) == .orderedSame
     }
 
     /// Guards a stale mode switch from firing after a newer request supersedes it mid-wait.
@@ -391,8 +374,8 @@ final class BrightnessBoostService {
         _ on: Bool, for display: DisplayInfo, expectedUUID: String? = nil
     ) async -> Bool {
         let displayID = display.displayID
-        guard let targetUUID = expectedUUID ?? uniqueDisplayUUID(for: display),
-              mutationHDRState(for: display, expectedUUID: targetUUID) != nil else { return false }
+        guard let targetUUID = expectedUUID ?? CGHelpers.uuidString(for: displayID),
+              Self.isDisplay(targetUUID, displayID), hdrState(for: display) != nil else { return false }
         let requestToken = UUID()
         hdrRequestTokens[displayID] = requestToken
         if on {
@@ -420,11 +403,6 @@ final class BrightnessBoostService {
 
     // MARK: - MonitorPanel HDR mode (private API)
 
-    private func mpDisplay(for displayID: CGDirectDisplayID) -> NSObject? {
-        guard let displays = manager?.value(forKey: "displays") as? [NSObject] else { return nil }
-        return displays.first { ($0.value(forKey: "displayID") as? UInt32) == displayID }
-    }
-
     /// Cached per displayID: MPDisplay's read is a synchronous WindowServer round trip hit on every HDR-toggle
     /// render. Cleared on reconfiguration (docs/brightness-notes.md, Extra Brightness).
     private var hdrSupportCache: [CGDirectDisplayID: Bool] = [:]
@@ -434,8 +412,8 @@ final class BrightnessBoostService {
 
     private func supportsHDRMode(_ displayID: CGDirectDisplayID) -> Bool {
         if let cached = hdrSupportCache[displayID] { return cached }
-        guard let d = mpDisplay(for: displayID) else { return false }
-        let supported = (d.value(forKey: "hasHDRModes") as? Bool) == true
+        guard let display = MonitorPanelManager.display(for: displayID) else { return false }
+        let supported = (display.value(forKey: "hasHDRModes") as? Bool) == true
         hdrSupportCache[displayID] = supported
         return supported
     }
@@ -448,16 +426,9 @@ final class BrightnessBoostService {
         requestToken: UUID
     ) -> Bool {
         let displayID = display.displayID
-        guard isEligibleForHDRToggle(display) else { return false }
-        guard let d = mpDisplay(for: displayID) else { return false }
-        let sel = NSSelectorFromString("setPreferHDRModes:")
-        guard d.responds(to: sel) else { return false }
-        typealias Fn = @convention(c) (NSObject, Selector, Bool) -> Void
-        guard hdrRequestTokens[displayID] == requestToken,
-              uniqueDisplayUUID(for: display)?.caseInsensitiveCompare(expectedUUID) == .orderedSame else {
-            return false
-        }
-        unsafeBitCast(d.method(for: sel), to: Fn.self)(d, sel, on)
+        guard isEligibleForHDRToggle(display), let target = MonitorPanelManager.display(for: displayID),
+              hdrRequestTokens[displayID] == requestToken, Self.isDisplay(expectedUUID, displayID),
+              target.setPrivateBool("setPreferHDRModes:", on) else { return false }
         BrightnessService.shared.setHDRSoftwareDimming(on, for: displayID)
         return true
     }
@@ -467,7 +438,7 @@ final class BrightnessBoostService {
     private func syncHDRRouting() {
         // Every external gets an explicit answer, so a reused ID does not inherit a disconnected display's HDR routing.
         for display in DisplayManagerAccessor.shared.displays where !display.isBuiltin {
-            let dimmed = isEligibleForHDRToggle(display) && isHDREnabled(for: display)
+            let dimmed = isHDREnabled(for: display)
             BrightnessService.shared.setHDRSoftwareDimming(dimmed, for: display.displayID)
             if let was = lastHDRState.updateValue(dimmed, forKey: display.displayID), was != dimmed {
                 DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)

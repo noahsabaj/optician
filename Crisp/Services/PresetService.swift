@@ -511,8 +511,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     }
 
     private func hdr(of display: DisplayInfo) -> Bool? {
-        let boost = BrightnessBoostService.shared
-        return boost.isEligibleForHDRToggle(display) ? boost.isHDREnabled(for: display) : nil
+        BrightnessBoostService.shared.hdrState(for: display)
     }
 
     /// A display's color as the card shows it (#226): the active reference preset, else the ICC profile.

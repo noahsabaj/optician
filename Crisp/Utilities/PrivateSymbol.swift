@@ -13,6 +13,25 @@ func privateClass(_ framework: String, _ name: String) -> NSObject.Type? {
     return NSClassFromString(name) as? NSObject.Type
 }
 
+/// BOOL methods of such a class, called by name.
+extension NSObject {
+    /// False when the object has no such method.
+    func privateBool(_ getter: String) -> Bool {
+        let selector = NSSelectorFromString(getter)
+        guard responds(to: selector) else { return false }
+        return unsafeBitCast(method(for: selector), to: (@convention(c) (NSObject, Selector) -> Bool).self)(self, selector)
+    }
+
+    /// False when the object has no such method.
+    @discardableResult
+    func setPrivateBool(_ setter: String, _ value: Bool) -> Bool {
+        let selector = NSSelectorFromString(setter)
+        guard responds(to: selector) else { return false }
+        unsafeBitCast(method(for: selector), to: (@convention(c) (NSObject, Selector, Bool) -> Void).self)(self, selector, value)
+        return true
+    }
+}
+
 enum PrivateFramework {
     static let coreBrightness = "/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness"
     static let monitorPanel = "/System/Library/PrivateFrameworks/MonitorPanel.framework/MonitorPanel"

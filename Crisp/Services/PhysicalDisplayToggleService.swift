@@ -316,9 +316,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
 
     /// The HDR switch as it stands, or nil if this display has none.
     private func liveHDR(_ displayID: CGDirectDisplayID) -> Bool? {
-        guard let display = displayManager?.displays.first(where: { $0.displayID == displayID }),
-              BrightnessBoostService.shared.isEligibleForHDRToggle(display) else { return nil }
-        return BrightnessBoostService.shared.isHDREnabled(for: display)
+        displayManager?.displays.withID(displayID).flatMap { BrightnessBoostService.shared.hdrState(for: $0) }
     }
 
     /// The same mode in the menu's list, hidden HiDPI variants included.
