@@ -104,7 +104,7 @@ class DisplayInfo: ObservableObject, Identifiable {
         self.volume = volumeSeed ?? 0
         self.persistedVolume = volumeSeed
         self.availableModes = []
-        self.currentDisplayMode = DisplayMode.currentMode(for: displayID)
+        self.currentDisplayMode = DisplayMode.currentMode(for: displayID, findingVariable: false)  // see loadDetails
         let vendor = CGDisplayVendorNumber(displayID)
         let model = CGDisplayModelNumber(displayID)
         self.vendorNumber = vendor
@@ -167,6 +167,11 @@ class DisplayInfo: ObservableObject, Identifiable {
         }.value
 
         self.availableModes = modes
+        // The mode was first read on the main thread, without knowing this.
+        if modes.first(where: { $0.id == currentDisplayMode?.id })?.isVariableRefresh == true,
+           currentDisplayMode?.isVariableRefresh == false {
+            currentDisplayMode?.isVariableRefresh = true
+        }
 
         let builtin = self.isBuiltin
         self.nominalMaxNits = await Task.detached(priority: .userInitiated) {

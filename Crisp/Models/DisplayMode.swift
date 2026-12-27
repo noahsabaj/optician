@@ -81,9 +81,12 @@ struct DisplayMode: Identifiable, Equatable {
         return out
     }
 
-    static func currentMode(for displayID: CGDirectDisplayID) -> DisplayMode? {
+    /// The mode on screen. Whether its rate is a variable one takes a walk of the whole private list, some
+    /// milliseconds: without `findingVariable` it says no.
+    static func currentMode(for displayID: CGDirectDisplayID, findingVariable: Bool = true) -> DisplayMode? {
         CGDisplayCopyDisplayMode(displayID).map {
-            DisplayMode($0, variableIDs: variableModeIDs(in: cgsModeRecords(for: displayID), of: displayID))
+            let records = findingVariable ? cgsModeRecords(for: displayID) : []
+            return DisplayMode($0, variableIDs: variableModeIDs(in: records, of: displayID))
         }
     }
 }

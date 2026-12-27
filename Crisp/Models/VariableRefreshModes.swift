@@ -36,10 +36,9 @@ enum VariableRefreshModes {
     /// `isVRR` is WindowServer's per-mode answer; a pair it doesn't split falls back to the guess.
     static func variableModeIDs(from records: [VRRModeRecord],
                                 isVRR: ((Int32) -> Bool)? = nil) -> Set<Int32> {
-        var groups: [String: [VRRModeRecord]] = [:]
-        for record in records where record.flags & unusableFlag == 0 {
-            let key = "\(record.width)x\(record.height)@\(record.freq)@\(String(format: "%.2f", record.density))"
-            groups[key, default: []].append(record)
+        struct Key: Hashable { let width, height, freq, density: Int }
+        let groups = Dictionary(grouping: records.lazy.filter { $0.flags & unusableFlag == 0 }) {
+            Key(width: $0.width, height: $0.height, freq: $0.freq, density: Int(($0.density * 100).rounded()))
         }
         var variable = Set<Int32>()
         // ponytail: only exact pairs are classified; >2 identical usable modes was
