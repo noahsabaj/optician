@@ -16,31 +16,26 @@ final class CheckupMonitor: ObservableObject {
     @Published private var history: CheckupHistory {
         didSet {
             guard history != oldValue else { return }
-            if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: Self.defaultsKey) }
+            UserDefaults.standard.encode(history, forKey: Self.defaultsKey)
         }
     }
 
     private weak var displayManager: DisplayManager?
     private var pending: Task<Void, Never>?
     private var cameBack = false
-    private var observers: [NSObjectProtocol] = []
 
     private init() {
-        history = UserDefaults.standard.data(forKey: Self.defaultsKey)
-            .flatMap { try? JSONDecoder().decode(CheckupHistory.self, from: $0) } ?? CheckupHistory()
+        history = UserDefaults.standard.decoded(Self.defaultsKey) ?? CheckupHistory()
     }
 
     func start(_ displayManager: DisplayManager) {
         self.displayManager = displayManager
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.look(cameBack: true) }
-            })
+        for name in NSWorkspace.wakeNotifications {
+            NSWorkspace.shared.notificationCenter.onMain(name) { [weak self] in self?.look(cameBack: true) }
         }
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.look(cameBack: false) } })
+        NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            self?.look(cameBack: false)
+        }
         look(cameBack: true)
     }
 

@@ -21,6 +21,9 @@ final class DisplayColorModeService {
         let display: NSObject
         let current: DisplayColorMode
         let compatibleModes: [(object: NSObject, mode: DisplayColorMode)]
+        var snapshot: DisplayColorModeSnapshot {
+            DisplayColorModeSnapshot(current: current, compatibleModes: compatibleModes.map(\.mode))
+        }
     }
 
     private var applyingUUIDs: Set<String> = []
@@ -41,8 +44,8 @@ final class DisplayColorModeService {
                 await KeepPicturePrompt.ask(on: id, chart: true)
             }
         }
-        if outcome == .kept, let data = try? JSONEncoder().encode(SavedColorMode(mode, timing: currentTiming(for: id))) {
-            UserDefaults.standard.set(data, forKey: Self.preferenceKey(for: uuid))
+        if outcome == .kept {
+            UserDefaults.standard.encode(SavedColorMode(mode, timing: currentTiming(for: id)), forKey: Self.preferenceKey(for: uuid))
         }
         NotificationCenter.default.post(name: .crispDisplayColorModeNeedsRefresh, object: nil)
         return outcome
@@ -169,8 +172,7 @@ final class DisplayColorModeService {
     }
 
     private func preferredMode(for uuid: String) -> SavedColorMode? {
-        guard let data = UserDefaults.standard.data(forKey: Self.preferenceKey(for: uuid)) else { return nil }
-        return try? JSONDecoder().decode(SavedColorMode.self, from: data)
+        UserDefaults.standard.decoded(Self.preferenceKey(for: uuid))
     }
 
     private static func preferenceKey(for uuid: String) -> String {
@@ -178,16 +180,7 @@ final class DisplayColorModeService {
     }
 
     func snapshot(for display: DisplayInfo) -> DisplayColorModeSnapshot? {
-        guard !display.isBuiltin else { return nil }
-        return snapshot(for: display.displayID)
-    }
-
-    private func snapshot(for displayID: CGDirectDisplayID) -> DisplayColorModeSnapshot? {
-        guard let context = modeContext(for: displayID) else { return nil }
-        return DisplayColorModeSnapshot(
-            current: context.current,
-            compatibleModes: context.compatibleModes.map { $0.mode }
-        )
+        display.isBuiltin ? nil : modeContext(for: display.displayID)?.snapshot
     }
 
     /// For a mode the user already kept, or macOS's own choice. Through WindowServer, so macOS saves it;
@@ -198,9 +191,7 @@ final class DisplayColorModeService {
         in context: ModeContext,
         for displayID: CGDirectDisplayID
     ) async -> DisplayColorModeSnapshot? {
-        if target.mode.id == context.current.id {
-            return DisplayColorModeSnapshot(current: context.current, compatibleModes: context.compatibleModes.map { $0.mode })
-        }
+        if target.mode.id == context.current.id { return context.snapshot }
         if let format = linkFormat(for: target.mode, on: displayID) {
             guard await DisplayLinkService.set(format, on: displayID, scope: .permanently) else { return nil }
         } else {
@@ -212,7 +203,7 @@ final class DisplayColorModeService {
             implementation(context.display, selector, target.object)
         }
         for attempt in 0...20 {
-            if let snapshot = snapshot(for: displayID), snapshot.current.id == target.mode.id,
+            if let snapshot = modeContext(for: displayID)?.snapshot, snapshot.current.id == target.mode.id,
                SavedColorMode(target.mode, timing: nil).matches(snapshot.current) {
                 return snapshot
             }
