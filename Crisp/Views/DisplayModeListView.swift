@@ -116,9 +116,8 @@ final class DisplayModeController: ObservableObject {
             // hides); keep the active mode.
             // ponytail: 2% tolerance cleanly splits 1.60 (16:10) from ~1.54 (notched).
             if display.isBuiltin {
-                let nativeAR = display.nativeAspect
-                let ar = Double(group.width) / Double(group.height)
-                return abs(ar - nativeAR) / nativeAR < 0.02
+                return DisplayModeGeometry.matchesNativeAspect(
+                    width: group.width, height: group.height, nativeAspect: display.nativeAspect)
                     || group.modes.contains { $0.id == currentMode?.id }
             }
             // External with the dense ladder: only sizes with a low-res twin; injected steps stay on the
@@ -280,10 +279,13 @@ final class DisplayModeController: ObservableObject {
 
     /// Native-aspect HiDPI stops, one per size, ascending (same 2% aspect test as resolutionGroups).
     private var builtinLooksLikeModes: [DisplayMode] {
-        let nativeAR = display.nativeAspect
+        let nativeAspect = display.nativeAspect
         var seen = Set<String>()
         return display.availableModes
-            .filter { $0.isHiDPI && abs(Double($0.width) / Double($0.height) - nativeAR) / nativeAR < 0.02 }
+            .filter {
+                $0.isHiDPI && DisplayModeGeometry.matchesNativeAspect(
+                    width: $0.width, height: $0.height, nativeAspect: nativeAspect)
+            }
             .sorted { $0.refreshRate > $1.refreshRate }
             .filter { seen.insert("\($0.width)x\($0.height)").inserted }
             .sorted { $0.width < $1.width }
@@ -291,7 +293,7 @@ final class DisplayModeController: ObservableObject {
 
     /// HiDPI logical sizes plus native non-HiDPI as the top "More Space" stop, ascending.
     private var smoothModes: [DisplayMode] {
-        let (nativeW, nativeH) = display.nativeResolution
+        let (nativeW, nativeH) = display.nativeResolution, nativeAspect = display.nativeAspect
         // Floor at 50% of native (the 2x Retina point), like the injected ladder and BetterDisplay.
         let minWidth = nativeW / 2
         // Prefer the crisp non-HiDPI native over its softer HiDPI twin.
@@ -301,10 +303,9 @@ final class DisplayModeController: ObservableObject {
             .filter {
                 guard DisplayModeGeometry.hasSameOrientation(
                     width: $0.width, height: $0.height, as: nativeW, nativeH
+                ), DisplayModeGeometry.matchesNativeAspect(
+                    width: $0.width, height: $0.height, nativeAspect: nativeAspect
                 ) else { return false }
-                let nativeAR = Double(nativeW) / Double(nativeH)
-                guard abs(Double($0.width) / Double($0.height) - nativeAR) / nativeAR < 0.02
-                else { return false }
                 if hasNativeDefault, $0.isHiDPI, $0.width == nativeW, $0.height == nativeH { return false }
                 return ($0.isHiDPI && $0.width >= minWidth) || ($0.width == nativeW && $0.height == nativeH)
             }

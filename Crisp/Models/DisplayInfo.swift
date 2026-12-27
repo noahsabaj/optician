@@ -11,7 +11,6 @@ class DisplayInfo: ObservableObject, Identifiable {
     @Published var isBuiltin: Bool
     @Published var isMain: Bool
     @Published var isOnline: Bool
-    @Published var isEnabled: Bool
     @Published var bounds: CGRect
     @Published var pixelWidth: Int
     @Published var pixelHeight: Int
@@ -30,13 +29,19 @@ class DisplayInfo: ObservableObject, Identifiable {
     @Published var volumeSupported: Bool = false
     /// Hardware Control switch off: Crisp sends this display no DDC (#346).
     @Published var ddcOff: Bool = false
-    @Published var availableModes: [DisplayMode]
+    @Published var availableModes: [DisplayMode] {
+        didSet {
+            let native = availableModes.filter { !$0.isHiDPI }.max { $0.width * $0.height < $1.width * $1.height }
+            nativeResolution = (native?.width ?? pixelWidth, native?.height ?? pixelHeight)
+        }
+    }
     @Published var currentDisplayMode: DisplayMode?
     let vendorNumber: UInt32
     let modelNumber: UInt32
     let serialNumber: UInt32
-    /// The UUID macOS gave this ID when the entry was made: with the numbers above, what tells a swapped ID.
-    let uuidAtInit: String?
+    /// The UUID macOS gave this ID: with the numbers above, what tells a swapped ID, which gets a new entry. Kept,
+    /// because macOS has none for a display that is off. nil only until macOS has one for a display that just came.
+    private(set) var uuid: String?
     /// macOS drives this backlight itself (built-in, Studio Display): Crisp follows via
     /// DisplayServices, not DDC.
     let hasNativeBrightness: Bool
@@ -44,17 +49,13 @@ class DisplayInfo: ObservableObject, Identifiable {
     @Published var nominalMaxNits: Double?
 
     var displayUUID: String {
-        CGHelpers.uuidString(for: displayID) ?? "v\(vendorNumber)-m\(modelNumber)-s\(serialNumber)"
+        if uuid == nil { uuid = CGHelpers.uuidString(for: displayID) }
+        return uuid ?? "v\(vendorNumber)-m\(modelNumber)-s\(serialNumber)"
     }
 
     /// The highest non-HiDPI resolution, in CG's rotated space (portrait on a 90/270 display, like
-    /// availableModes).
-    var nativeResolution: (width: Int, height: Int) {
-        let nativeMode = availableModes
-            .filter { !$0.isHiDPI }
-            .max(by: { ($0.width * $0.height) < ($1.width * $1.height) })
-        return (nativeMode?.width ?? pixelWidth, nativeMode?.height ?? pixelHeight)
-    }
+    /// availableModes). The pixel size until those are loaded.
+    private(set) var nativeResolution: (width: Int, height: Int)
 
     /// nativeResolution's width over height; 0 when unknown.
     var nativeAspect: Double {
@@ -79,16 +80,17 @@ class DisplayInfo: ObservableObject, Identifiable {
         self.isBuiltin = builtin
         self.isMain = CGDisplayIsMain(displayID) != 0
         self.isOnline = CGDisplayIsOnline(displayID) != 0
-        self.isEnabled = CGDisplayIsActive(displayID) != 0
         self.ddcOff = DDCService.isOff(displayID)
         self.bounds = CGDisplayBounds(displayID)
-        self.pixelWidth = CGDisplayPixelsWide(displayID)
-        self.pixelHeight = CGDisplayPixelsHigh(displayID)
+        let size = (width: CGDisplayPixelsWide(displayID), height: CGDisplayPixelsHigh(displayID))
+        self.pixelWidth = size.width
+        self.pixelHeight = size.height
+        self.nativeResolution = size
         // Seed from the last brightness seen: a reconnect or displayID reshuffle must not park the
         // slider on a fictional 50 that the next click would write; BrightnessService corrects it once
         // DDC lands.
         let uuid = CGHelpers.uuidString(for: displayID)
-        self.uuidAtInit = uuid
+        self.uuid = uuid
         let seed = uuid.flatMap { SettingsService.shared.brightness(forDisplayUUID: $0) }
         self.brightness = seed ?? 50.0
         self.persistedBrightness = seed
@@ -129,6 +131,27 @@ class DisplayInfo: ObservableObject, Identifiable {
         guard abs(volume - (persistedVolume ?? -1)) >= 1.0 else { return }
         persistedVolume = volume
         SettingsService.shared.setVolume(volume, forDisplayUUID: displayUUID)
+    }
+
+    /// Position and main flag change while the entry stays. As in reloadCurrentMode, only a value that changed is
+    /// written: each write redraws every view of the display.
+    func refreshPlacement() {
+        let bounds = CGDisplayBounds(displayID)
+        if bounds != self.bounds { self.bounds = bounds }
+        refreshMainFlag()
+    }
+
+    func refreshMainFlag() {
+        let isMain = CGDisplayIsMain(displayID) != 0
+        if isMain != self.isMain { self.isMain = isMain }
+    }
+
+    /// The mode on screen, read off the main thread. A mirrored display answers with its Smooth Scaling stop (#434).
+    func reloadCurrentMode() async {
+        let displayID = self.displayID
+        let own = await Task.detached(priority: .userInitiated) { DisplayMode.currentMode(for: displayID) }.value
+        let mode = MirroredModeService.shared.stopMode(for: displayID) ?? own
+        if mode != currentDisplayMode { currentDisplayMode = mode }
     }
 
     func loadDetails() async {

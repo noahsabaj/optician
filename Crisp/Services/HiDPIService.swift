@@ -33,14 +33,10 @@ final class HiDPIService: @unchecked Sendable {
         refreshTasks[physicalID] = Task {
             // A newer call for this display takes over; `try?` alone would run this one early.
             guard (try? await Task.sleep(nanoseconds: 500_000_000)) != nil else { return }
-            async let modes = Task.detached(priority: .userInitiated) {
+            display.availableModes = await Task.detached(priority: .userInitiated) {
                 DisplayMode.availableModes(for: physicalID)
             }.value
-            async let current = Task.detached(priority: .userInitiated) {
-                DisplayMode.currentMode(for: physicalID)
-            }.value
-            display.availableModes = await modes
-            display.currentDisplayMode = await current
+            await display.reloadCurrentMode()
         }
     }
 

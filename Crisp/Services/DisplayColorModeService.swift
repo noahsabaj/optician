@@ -28,13 +28,13 @@ final class DisplayColorModeService {
     /// Shows `mode` and keeps it only if the user says so (DisplayTrial). macOS saves a kept format itself; the
     /// record here covers display arrangements it was not chosen in. Picking the mode in use also opts in.
     func tryMode(_ mode: DisplayColorMode, for display: DisplayInfo) async -> DisplayTrialOutcome {
-        let id = display.displayID
-        guard isCurrentDisplay(display), !applyingUUIDs.contains(display.displayUUID),
+        let id = display.displayID, uuid = display.displayUUID
+        guard isCurrentDisplay(display), !applyingUUIDs.contains(uuid),
               let context = modeContext(for: id),
               context.compatibleModes.contains(where: { $0.mode.id == mode.id }) else { return .failed }
         // Held for the whole trial, or a display change would put the saved mode back under it.
-        applyingUUIDs.insert(display.displayUUID)
-        defer { applyingUUIDs.remove(display.displayUUID) }
+        applyingUUIDs.insert(uuid)
+        defer { applyingUUIDs.remove(uuid) }
         var outcome = DisplayTrialOutcome.kept
         if mode.id != context.current.id {
             outcome = await trial(of: mode, from: context.current, on: id).run {
@@ -42,7 +42,7 @@ final class DisplayColorModeService {
             }
         }
         if outcome == .kept, let data = try? JSONEncoder().encode(SavedColorMode(mode, timing: currentTiming(for: id))) {
-            UserDefaults.standard.set(data, forKey: Self.preferenceKey(for: display.displayUUID))
+            UserDefaults.standard.set(data, forKey: Self.preferenceKey(for: uuid))
         }
         NotificationCenter.default.post(name: .crispDisplayColorModeNeedsRefresh, object: nil)
         return outcome
@@ -81,15 +81,16 @@ final class DisplayColorModeService {
     /// Automatic releases Crisp's override and switches to the format macOS prefers. With no
     /// such format at the current timing, macOS chooses on the next display change.
     func useAutomaticMode(for display: DisplayInfo) async -> DisplayColorModeSnapshot? {
-        UserDefaults.standard.removeObject(forKey: Self.preferenceKey(for: display.displayUUID))
-        guard isCurrentDisplay(display), !applyingUUIDs.contains(display.displayUUID),
+        let uuid = display.displayUUID
+        UserDefaults.standard.removeObject(forKey: Self.preferenceKey(for: uuid))
+        guard isCurrentDisplay(display), !applyingUUIDs.contains(uuid),
               let context = modeContext(for: display.displayID),
               let preferredObject = readValue(context.display, "preferredMode") as? NSObject,
               let preferred = makeMode(preferredObject),
               let mode = DisplayColorMode.automatic(in: context.compatibleModes.map { $0.mode }, preferred: preferred),
               let target = context.compatibleModes.first(where: { $0.mode.id == mode.id }) else { return nil }
-        applyingUUIDs.insert(display.displayUUID)
-        defer { applyingUUIDs.remove(display.displayUUID) }
+        applyingUUIDs.insert(uuid)
+        defer { applyingUUIDs.remove(uuid) }
         return await applyMode(target, in: context, for: display.displayID)
     }
 
@@ -130,8 +131,9 @@ final class DisplayColorModeService {
     }
 
     func restoreSavedModeIfNeeded(for display: DisplayInfo) async -> Bool {
-        guard !display.isBuiltin, let saved = preferredMode(for: display.displayUUID),
-              !applyingUUIDs.contains(display.displayUUID),
+        let uuid = display.displayUUID
+        guard !display.isBuiltin, let saved = preferredMode(for: uuid),
+              !applyingUUIDs.contains(uuid),
               isCurrentDisplay(display),
               saved.matchesCurrentTiming(currentTiming(for: display.displayID)) else { return false }
         guard let context = modeContext(for: display.displayID) else {
@@ -143,8 +145,8 @@ final class DisplayColorModeService {
             return false
         }
         guard target.mode.id != context.current.id else { return false }
-        applyingUUIDs.insert(display.displayUUID)
-        defer { applyingUUIDs.remove(display.displayUUID) }
+        applyingUUIDs.insert(uuid)
+        defer { applyingUUIDs.remove(uuid) }
         guard await applyMode(target, in: context, for: display.displayID) != nil else {
             Self.log.warning("display \(display.displayID, privacy: .public): color mode restore did not take effect")
             return false
@@ -153,11 +155,10 @@ final class DisplayColorModeService {
         return true
     }
 
-    /// A queued wake/connection task must not target an ID reassigned to another monitor.
+    /// A queued wake/connection task must not target an ID reassigned to another monitor: the entry keeps the UUID
+    /// it was made with, macOS is asked for the one behind the ID now.
     private func isCurrentDisplay(_ display: DisplayInfo) -> Bool {
-        guard CGDisplayIsOnline(display.displayID) != 0,
-              let uuid = CGHelpers.uuidString(for: display.displayID) else { return false }
-        return uuid == display.displayUUID
+        CGHelpers.isOnline(display.displayID) && CGHelpers.uuidString(for: display.displayID) == display.displayUUID
     }
 
     private func currentTiming(for displayID: CGDirectDisplayID) -> DisplayTiming? {

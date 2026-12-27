@@ -364,14 +364,14 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         for uuid in plan.unmirror {
             guard let display = byUUID[uuid] else { continue }
             if await MirrorService.shared.disableMirror(displayID: display.displayID) {
-                display.currentDisplayMode = DisplayMode.currentMode(for: display.displayID)
+                await display.reloadCurrentMode()
             }
         }
         for link in plan.mirror {
             guard let target = byUUID[link.targetUUID],
                   let source = byUUID[link.sourceUUID] else { continue }
             if await MirrorService.shared.enableMirror(source: source.displayID, target: target.displayID) {
-                target.currentDisplayMode = DisplayMode.currentMode(for: target.displayID)
+                await target.reloadCurrentMode()
             }
         }
     }
@@ -410,7 +410,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
                       $0.matchesDisplay(uuid: display.presetUUID) && ($0.width != nil || $0.connected == true)
                   }) else { continue }
             await VirtualDisplayService.shared.applyConfiguredRefreshRate(for: display.displayID)
-            display.currentDisplayMode = DisplayMode.currentMode(for: display.displayID)
+            await display.reloadCurrentMode()
         }
     }
 

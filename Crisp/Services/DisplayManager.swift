@@ -166,7 +166,7 @@ class DisplayManager: ObservableObject {
         let swappedIDs = Set(displays.filter { display in
             newIDSet.contains(display.displayID) && DDCTopologyChange.isSwap(
                 stored: .init(vendor: display.vendorNumber, model: display.modelNumber,
-                              serial: display.serialNumber, uuid: display.uuidAtInit),
+                              serial: display.serialNumber, uuid: display.uuid),
                 live: .init(vendor: CGDisplayVendorNumber(display.displayID),
                             model: CGDisplayModelNumber(display.displayID),
                             serial: CGDisplaySerialNumber(display.displayID),
@@ -242,8 +242,7 @@ class DisplayManager: ObservableObject {
 
         let keptIDs = currentIDs.intersection(newIDSet).subtracting(swappedIDs)
         for display in updatedDisplays where keptIDs.contains(display.displayID) {
-            display.bounds = CGDisplayBounds(display.displayID)
-            display.isMain = CGDisplayIsMain(display.displayID) != 0
+            display.refreshPlacement()
             // Reconfigurations can reset the macOS-side transfer table and lose gamma adjustments (#25).
             GammaService.shared.reapply(for: display.displayID)
         }
@@ -327,13 +326,8 @@ class DisplayManager: ObservableObject {
 
     func refreshExistingDisplayModes() {
         for display in displays {
-            display.isMain = CGDisplayIsMain(display.displayID) != 0
-            Task {
-                let newMode = await Task.detached(priority: .userInitiated) {
-                    DisplayMode.currentMode(for: display.displayID)
-                }.value
-                display.currentDisplayMode = MirroredModeService.shared.stopMode(for: display.displayID) ?? newMode
-            }
+            display.refreshMainFlag()
+            Task { await display.reloadCurrentMode() }
         }
     }
 
@@ -352,7 +346,7 @@ class DisplayManager: ObservableObject {
         let ok = await ResolutionService.shared.setRotation(rotation, on: display.displayID)
         if ok {
             await display.loadDetails()
-            display.currentDisplayMode = DisplayMode.currentMode(for: display.displayID)
+            await display.reloadCurrentMode()
         }
         refreshDisplays()
         return ok
