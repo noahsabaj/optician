@@ -453,21 +453,28 @@ final class PhysicalDisplayToggleService: ObservableObject {
             return false
         }
         removePendingSoftReconnect(blinkUUID)
-        if let previousMode,
-           let backID = CGHelpers.knownDisplay(uuid: blinkUUID) {
-            // Re-enumeration renumbers every mode ID, so the captured mode can't be re-applied
-            // directly; re-find its equivalent by parameters. No match means it no longer
-            // enumerates (e.g. smooth scaling was toggled off); macOS's fallback stands.
-            if let target = DisplayMode.availableModes(for: backID).first(where: Self.same(previousMode)) {
-                // A set issued mid-retrain can fail silently; verify and retry briefly.
-                for _ in 0..<4 {
-                    if CGDisplayCopyDisplayMode(backID)?.ioDisplayModeID == target.id { break }
-                    _ = await ResolutionService.shared.reapply(on: backID, where: Self.same(previousMode))
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
-            }
+        if let previousMode, let backID = CGHelpers.knownDisplay(uuid: blinkUUID) {
+            await restoreAfterBlink(previousMode, on: backID)
         }
         return true
+    }
+
+    /// Re-enumeration renumbers every mode ID, so the captured mode can't be re-applied directly; re-find
+    /// its equivalent by parameters. No match means it no longer enumerates (e.g. smooth scaling was
+    /// toggled off); macOS's fallback stands.
+    private func restoreAfterBlink(_ mode: CGDisplayMode, on displayID: CGDirectDisplayID) async {
+        guard let target = DisplayMode.availableModes(for: displayID).first(where: Self.same(mode)) else { return }
+        // A set issued mid-retrain can fail silently; verify and retry briefly.
+        for attempt in 0..<4 {
+            if CGDisplayCopyDisplayMode(displayID)?.ioDisplayModeID == target.id { return }
+            if attempt == 0 {
+                _ = await ResolutionService.shared.apply(target, on: displayID)
+            } else {
+                // Searched again: the IDs can have been renumbered since.
+                _ = await ResolutionService.shared.reapply(on: displayID, where: Self.same(mode))
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
     }
 
     /// Runs SLSConfigureDisplayEnabled inside a CG transaction with `.permanently` (matching
