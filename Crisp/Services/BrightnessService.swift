@@ -784,16 +784,9 @@ extension BrightnessService {
             applyLatestSoftwareBrightness(display.brightness, for: display.displayID)
         } else {
             // Hand the level back to hardware: resetting gamma alone would leave the backlight where DDC last set it.
-            queue.async { [weak self] in
-                guard let self else { return }
-                // An identity reset would clobber GammaService's table while it owns the display; reapply restores it.
-                if GammaService.shared.hasActiveAdjustment(for: display.displayID) {
-                    GammaService.shared.reapply(for: display.displayID)
-                } else {
-                    self.resetSoftwareBrightness(for: display.displayID)
-                }
-            }
-            writeDDCBrightnessCoalesced(percent: min(display.brightness, 100.0), for: display.displayID)
+            let displayID = display.displayID
+            queue.async { self.setSoftwareBrightness(100, for: displayID) }
+            writeDDCBrightnessCoalesced(percent: min(display.brightness, 100.0), for: displayID)
         }
         // Keep the boost overlay in step with the route change, as setBrightness does.
         BrightnessBoostService.shared.syncOverlay(for: display)
@@ -859,25 +852,7 @@ extension BrightnessService {
         softwareBrightnessLock.withLock { softwareBrightnessFactors[displayID] = factor }
         saveSoftwareBrightness(factor: factor, for: displayID)
 
-        if GammaService.shared.hasActiveAdjustment(for: displayID) {
-            GammaService.shared.reapply(for: displayID)
-            return
-        }
-
-        let floatFactor = Float(factor)
-        let tableSize: UInt32 = 256
-        var red   = [CGGammaValue](repeating: 0, count: Int(tableSize))
-        var green = [CGGammaValue](repeating: 0, count: Int(tableSize))
-        var blue  = [CGGammaValue](repeating: 0, count: Int(tableSize))
-
-        for i in 0..<Int(tableSize) {
-            let v = CGGammaValue(Float(i) / Float(tableSize - 1) * floatFactor)
-            red[i]   = v
-            green[i] = v
-            blue[i]  = v
-        }
-
-        _ = CGSetDisplayTransferByTable(displayID, tableSize, &red, &green, &blue)
+        if !GammaService.shared.reapply(for: displayID) { GammaService.setRamp(top: Float(factor), for: displayID) }
     }
 
     /// BrightnessBoostService drives the transfer table above 1.0 through here, on the same serial queue as
@@ -905,15 +880,6 @@ extension BrightnessService {
             guard let self, let factor = self.currentSoftwareBrightness(for: displayID), factor < 1.0 else { return }
             self.setSoftwareBrightness(factor * 100.0, for: displayID)
         }
-    }
-
-    func resetSoftwareBrightness(for displayID: CGDirectDisplayID) {
-        let size = 256
-        let values = (0..<size).map { CGGammaValue($0) / CGGammaValue(size - 1) }
-        var red = values
-        var green = values
-        var blue = values
-        CGSetDisplayTransferByTable(displayID, UInt32(size), &red, &green, &blue)
     }
 }
 
