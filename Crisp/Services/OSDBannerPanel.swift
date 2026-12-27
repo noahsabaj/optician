@@ -4,7 +4,7 @@ import SwiftUI
 @available(macOS 26.0, *)
 @MainActor
 final class OSDBannerPanel: NSPanel {
-    /// Key only while the pointer is on the capsule; never on macOS 27 (key changes the glass).
+    /// See setHovering.
     override var canBecomeKey: Bool { !OSDBannerService.drawsMacOS27Capsule }
 
     let model = OSDBannerModel()
@@ -34,7 +34,7 @@ final class OSDBannerPanel: NSPanel {
         guard let glass, let root = contentView else { growTimer?.invalidate(); return }
         let t = CACurrentMediaTime() - growBegin
         let p = OSDBannerService.glassGrowInCurve.solve(min(t / OSDBannerService.glassGrowInDuration, 1))
-        let final = root.bounds.insetBy(dx: OSDBannerService.windowMargin, dy: OSDBannerService.windowMargin)
+        let final = OSDBannerService.capsuleRect(in: root)
         // Pinned at the middle of its top edge. Glass and rim are resized; the content is drawn at final
         // size and scaled, or its refraction band draws thinner than it settles at, a hard line that lifts
         // as the grow ends.

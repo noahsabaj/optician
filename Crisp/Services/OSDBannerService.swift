@@ -94,41 +94,45 @@ final class OSDBannerService {
 
     /// `level` is 0...100: a percent of the extended maximum for brightness, the DDC value for volume.
     func show(level: Double, image: OSDImage, on screen: NSScreen) {
-        guard let displayID = Self.displayID(of: screen) else { return }
-        let panel = panel(for: displayID)
-        panel.model.title = screen.localizedName
-        panel.model.detail = nil
-        let newLevel = max(0, min(1, level / 100))
-        if Self.drawsSegmentedCapsule {
-            let wasUp = panel.alphaValue > 0 && !panel.exiting
-            let old = panel.model.image.segmentedKind, oldLevel = panel.model.level
-            let new = image.segmentedKind
-            panel.model.image = image
-            if OSDSegmentedLevel.slides(wasUp: wasUp, from: old, to: new) {
-                withAnimation(.easeInOut(duration: Self.segmentedFillSlide)) { panel.model.level = newLevel }
+        present(on: screen) { panel, displayID in
+            panel.model.title = screen.localizedName
+            panel.model.detail = nil
+            let newLevel = max(0, min(1, level / 100))
+            if Self.drawsSegmentedCapsule {
+                let wasUp = panel.alphaValue > 0 && !panel.exiting
+                let old = panel.model.image.segmentedKind, oldLevel = panel.model.level
+                let new = image.segmentedKind
+                panel.model.image = image
+                if OSDSegmentedLevel.slides(wasUp: wasUp, from: old, to: new) {
+                    withAnimation(.easeInOut(duration: Self.segmentedFillSlide)) { panel.model.level = newLevel }
+                } else {
+                    panel.model.level = newLevel
+                }
+                if OSDSegmentedLevel.bounces(wasUp: wasUp, from: old, oldLevel, to: new, newLevel) {
+                    panel.model.bounce += 1
+                }
             } else {
+                panel.model.image = image
                 panel.model.level = newLevel
             }
-            if OSDSegmentedLevel.bounces(wasUp: wasUp, from: old, oldLevel, to: new, newLevel) {
-                panel.model.bounce += 1
-            }
-        } else {
-            panel.model.image = image
-            panel.model.level = newLevel
+            panel.model.slide = { [weak self] fraction in self?.onSlide?(displayID, image, fraction) }
         }
-        panel.model.slide = { [weak self] fraction in self?.onSlide?(displayID, image, fraction) }
-        panel.reveal(at: Self.frame(on: screen, centredOn: anchorMidX(on: screen)))
-        light()
     }
 
     /// Shows a banner with words and no track on `screen`: `title` in bold
     /// over `detail`. Same place and timing as the level banner (#369).
     func show(title: String, detail: String, on screen: NSScreen) {
-        guard let displayID = Self.displayID(of: screen) else { return }
+        present(on: screen) { panel, _ in
+            panel.model.title = title
+            panel.model.detail = detail
+            panel.model.slide = nil
+        }
+    }
+
+    private func present(on screen: NSScreen, _ fill: (OSDBannerPanel, CGDirectDisplayID) -> Void) {
+        guard let displayID = screen.displayIDIfKnown else { return }
         let panel = panel(for: displayID)
-        panel.model.title = title
-        panel.model.detail = detail
-        panel.model.slide = nil
+        fill(panel, displayID)
         panel.reveal(at: Self.frame(on: screen, centredOn: anchorMidX(on: screen)))
         light()
     }
@@ -168,7 +172,7 @@ final class OSDBannerService {
     /// round trip.
     /// Measured: see docs/osd-notes.md (Full-screen detection).
     private static func showsFullScreenWindow(_ screen: NSScreen) -> Bool {
-        guard let displayID = displayID(of: screen) else { return false }
+        guard let displayID = screen.displayIDIfKnown else { return false }
         if let hit = fullScreenCache[displayID],
            Date().timeIntervalSince(hit.at) < fullScreenCacheLife {
             return hit.value
@@ -190,13 +194,12 @@ final class OSDBannerService {
         return covered
     }
 
-    /// Where Crisp's menu bar item sits on `screen`, or nil with nothing to hang under. The offset from the
-    /// right edge holds across screens (AppDelegate.positionPanel mirrors it).
+    /// Where Crisp's menu bar item sits on `screen`, or nil with nothing to hang under.
     private func anchorMidX(on screen: NSScreen) -> CGFloat? {
         guard let window = statusItem?.button?.window,
               let itemScreen = window.screen,
               window.frame.maxY >= itemScreen.frame.maxY - 1 else { return nil }
-        return screen.frame.maxX - (itemScreen.frame.maxX - window.frame.midX)
+        return StatusItemMirror.frame(of: window.frame, on: itemScreen.frame, mirroredTo: screen.frame).midX
     }
 
     /// Lights the item while the banner holds and dims it as the banner starts to leave, as the system
@@ -296,40 +299,42 @@ final class OSDBannerService {
     /// Heavier than the capsule's blur (docs/osd-notes.md, Badge tone).
     private static let badgeBlurRadius: CGFloat = 8
     private static func makeBadgeBackdrop(frame: NSRect, dark: Bool) -> CALayer? {
-        guard let multiply = makeFilter("multiplyColor"),
-              let add = makeFilter("colorAdd") else { return nil }
         let tone = badgeTone(dark: dark)
-        multiply.setValue(NSColor(white: tone.multiply, alpha: 1).cgColor, forKey: "inputColor")
-        add.setValue(NSColor(white: tone.add, alpha: 1).cgColor, forKey: "inputColor")
-        return makeBackdrop(frame: frame, blur: badgeBlurRadius,
-                            tone: [multiply, add], refract: false)
+        guard let line = toneLine(multiply: tone.multiply, add: tone.add) else { return nil }
+        return makeBackdrop(frame: frame, blur: badgeBlurRadius, tone: line, refract: false)
     }
 
     /// Order matters: multiply before saturate, or saturating a strong colour first clips it past black in
     /// one channel.
     private static func makeToneFilters() -> [NSObject]? {
-        guard let multiply = makeFilter("multiplyColor"),
-              let add = makeFilter("colorAdd"),
-              let saturate = makeFilter("colorSaturate") else { return nil }
         let scrim = reduceTransparency ? reducedScrimColor : scrimColor
         let alpha = scrim.alphaComponent
-        multiply.setValue(NSColor(white: 1 - alpha, alpha: 1).cgColor, forKey: "inputColor")
-        add.setValue(NSColor(white: alpha * scrim.whiteComponent, alpha: 1).cgColor, forKey: "inputColor")
+        guard let line = toneLine(multiply: 1 - alpha, add: alpha * scrim.whiteComponent),
+              let saturate = makeFilter("colorSaturate") else { return nil }
         saturate.setValue(reduceTransparency ? reducedSaturation : backdropSaturation,
                           forKey: "inputAmount")
-        return [multiply, add, saturate]
+        return line + [saturate]
     }
 
-    /// Every fallback depends on this returning nil for a filter the system lacks. The selector is checked
-    /// first (performing a missing one crashes), then the name against the system's list (filterWithName:
-    /// returns an inert object for any name).
+    /// Two filters that draw the backdrop as `multiply` times itself plus `add`.
+    private static func toneLine(multiply: Double, add: Double) -> [NSObject]? {
+        guard let multiplier = makeFilter("multiplyColor"), let adder = makeFilter("colorAdd") else { return nil }
+        multiplier.setValue(NSColor(white: multiply, alpha: 1).cgColor, forKey: "inputColor")
+        adder.setValue(NSColor(white: add, alpha: 1).cgColor, forKey: "inputColor")
+        return [multiplier, adder]
+    }
+
+    /// Every fallback depends on this returning nil for a filter the system lacks; filterWithName: returns an
+    /// inert object for any name.
     private static func makeFilter(_ name: String) -> NSObject? {
-        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
-              filterClass.responds(to: NSSelectorFromString("filterWithName:")),
-              filterTypes.contains(name)
-        else { return nil }
-        return filterClass.perform(NSSelectorFromString("filterWithName:"), with: name)?
-            .takeUnretainedValue() as? NSObject
+        filterTypes.contains(name) ? namedFilter(name) : nil
+    }
+
+    /// The selector is checked first: performing a missing one crashes.
+    nonisolated static func namedFilter(_ name: String) -> NSObject? {
+        let make = NSSelectorFromString("filterWithName:")
+        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type, filterClass.responds(to: make) else { return nil }
+        return filterClass.perform(make, with: name)?.takeUnretainedValue() as? NSObject
     }
 
     private static let filterTypes: Set<String> = {
@@ -348,7 +353,7 @@ final class OSDBannerService {
         guard let sdfClass = NSClassFromString("CASDFLayer") as? CALayer.Type,
               let elementClass = NSClassFromString("CASDFElementLayer") as? CALayer.Type,
               let effectClass = NSClassFromString("CASDFOutputEffect") as? NSObject.Type,
-              let filter = makeFilter("glassBackground") else { return nil }
+              let filter = makeFilter(OSDGlass.filterName) else { return nil }
         let shapeName = "@0"
         let shape = sdfClass.init()
         shape.name = shapeName
@@ -379,10 +384,6 @@ final class OSDBannerService {
         return filter
     }
 
-    private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
-        screen.displayIDIfKnown
-    }
-
     /// Filters are baked in when the layers are made, so panels are rebuilt on the first banner after
     /// Reduce Transparency changes.
     private func dropPanelsIfTransparencyChanged() {
@@ -395,7 +396,7 @@ final class OSDBannerService {
     }
 
     private func prunePanels() {
-        let live = Set(NSScreen.screens.compactMap(Self.displayID(of:)))
+        let live = Set(NSScreen.screens.compactMap(\.displayIDIfKnown))
         for (id, panel) in panels where !live.contains(id) {
             panel.close()
             panels[id] = nil
@@ -411,7 +412,7 @@ final class OSDBannerService {
                height: OSDBannerView.size.height + 2 * Self.windowMargin)
     }
 
-    private static func capsuleRect(in root: NSView) -> NSRect {
+    static func capsuleRect(in root: NSView) -> NSRect {
         root.bounds.insetBy(dx: Self.windowMargin, dy: Self.windowMargin)
     }
 
@@ -435,24 +436,21 @@ final class OSDBannerService {
         p.level = Self.windowLevel
         p.hidesOnDeactivate = false
         p.isMovable = false
-        p.isOpaque = false
-        p.backgroundColor = .clear
         // The masked capsule carries the shape: its edge matched the native one within two pixels without a
         // WindowServer shadow.
-        p.hasShadow = false
+        p.makeSeeThrough()
         p.animationBehavior = .none
-        p.isReleasedWhenClosed = false
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.transient, .ignoresCycle, .canJoinAllSpaces, .fullScreenAuxiliary]
         p.alphaValue = 0
 
         let root = BannerRootView(frame: NSRect(origin: .zero, size: Self.windowSize))
         root.wantsLayer = true
+        let capsule = Self.capsuleRect(in: root)
 
         // The capsule is the backdrop, softened and toned, in a layer masked to the capsule shape; the
         // content above keeps its own tone.
-        let clip = Self.drawsSegmentedCapsule ? OSDCapsuleClipView(frame: Self.capsuleRect(in: root))
-                                              : NSView(frame: Self.capsuleRect(in: root))
+        let clip = Self.drawsSegmentedCapsule ? OSDCapsuleClipView(frame: capsule) : NSView(frame: capsule)
         clip.wantsLayer = true
         clip.layer?.cornerRadius = Self.cornerRadius
         clip.layer?.cornerCurve = .continuous
@@ -480,14 +478,12 @@ final class OSDBannerService {
         // Set here, not on the panel: a panel appearance would also tint the grey.
         hosting.appearance = NSAppearance(named: .darkAqua)
         hosting.sizingOptions = []
-        hosting.frame = Self.capsuleRect(in: root)
+        hosting.frame = capsule
         hosting.autoresizingMask = [.width, .height]
         root.addSubview(hosting)
 
-        // Read here, not with SwiftUI's onHover (it wants a key window; this panel is key only once the
-        // pointer is on it). hitTest returns nil so clicks reach the track and badge.
         // Three points wider so the corner-hanging badge stays inside.
-        let hover = BannerHoverView(frame: Self.capsuleRect(in: root).insetBy(dx: -3, dy: -3))
+        let hover = BannerHoverView(frame: capsule.insetBy(dx: -3, dy: -3))
         hover.autoresizingMask = [.width, .height]
         hover.onHover = { [weak p] inside in p?.setHovering(inside) }
         root.addSubview(hover)
@@ -522,9 +518,9 @@ final class OSDBannerService {
         // Measured: see docs/osd-notes.md (Rim colour and glow).
         let bevel: NSView
         if Self.drawsMacOS27Capsule {
-            bevel = OSDBevelView(frame: Self.capsuleRect(in: root))
+            bevel = OSDBevelView(frame: capsule)
         } else {
-            bevel = NSView(frame: Self.capsuleRect(in: root))
+            bevel = NSView(frame: capsule)
             bevel.wantsLayer = true
             bevel.layer?.cornerRadius = Self.cornerRadius
             bevel.layer?.cornerCurve = .continuous
@@ -595,7 +591,7 @@ struct OSDGlass {
     /// Weak both ways: a running ramp is kept by its timer, and a finished one lets go of its layer.
     private static let ramps = NSMapTable<CALayer, OSDGlassRamp>.weakToWeakObjects()
 
-    static let filterName = "glassBackground"
+    nonisolated static let filterName = "glassBackground"
     fileprivate nonisolated static let targetsKey = "crispGlassTargets"
 
     /// setFilters: passes on a tuned copy of the filter; a change in place never reaches the window server.
@@ -621,18 +617,16 @@ struct OSDGlass {
     }
 
     private nonisolated static func tunedFilters(_ filters: NSArray?, targets: [String: Double]) -> NSArray? {
-        guard let filters = filters as? [NSObject],
-              let filterClass = NSClassFromString("CAFilter") as? NSObject.Type else { return filters as NSArray? }
-        let make = NSSelectorFromString("filterWithName:"), inputKeys = NSSelectorFromString("inputKeys")
-        // Private selectors: without them the system's own filters stay, as for a missing class.
-        guard filterClass.responds(to: make) else { return filters as NSArray }
+        guard let filters = filters as? [NSObject] else { return filters }
+        let inputKeys = NSSelectorFromString("inputKeys")
         return filters.map { filter -> NSObject in
-            guard filter.value(forKey: "name") as? String == "glassBackground", filter.responds(to: inputKeys),
-                  let copy = filterClass.perform(make, with: "glassBackground")?.takeUnretainedValue() as? NSObject,
+            // All private: without one of them the system's own filter stays.
+            guard filter.value(forKey: "name") as? String == filterName, filter.responds(to: inputKeys),
+                  let copy = OSDBannerService.namedFilter(filterName),
                   let keys = filter.perform(inputKeys)?.takeUnretainedValue() as? [String]
             else { return filter }
             for key in keys { copy.setValue(filter.value(forKey: key), forKey: key) }
-            copy.setValue("glassBackground", forKey: "name")
+            copy.setValue(filterName, forKey: "name")
             for (key, value) in OSDBannerService.glassInputs { copy.setValue(value, forKey: key) }
             for (key, value) in targets where key.hasPrefix("input") { copy.setValue(value, forKey: key) }
             return copy
@@ -714,18 +708,17 @@ final class OSDBadgeView: NSView {
     /// Measured: see docs/osd-notes.md (Badge tone).
     private func applyAppearance() {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let reduced = OSDBannerService.reduceTransparency
         retone?(dark)
-        disc.borderColor = reduced ? NSColor.clear.cgColor
-                                   : NSColor(white: 1, alpha: dark ? 0.20 : 0.66).cgColor
+        disc.borderColor = OSDBannerService.reduceTransparency ? NSColor.clear.cgColor
+                                                               : NSColor(white: 1, alpha: dark ? 0.20 : 0.66).cgColor
         shadowLayer.colors = (dark ? Self.shadowAlphasDark : Self.shadowAlphasLight)
             .map { NSColor.black.withAlphaComponent($0).cgColor }
-        glyph?.contentTintColor = reduced ? OSDBannerService.reducedBadgeInk(dark: dark)
-                                          : Self.inkColour(dark: dark)
+        glyph?.contentTintColor = Self.inkColour(dark: dark)
     }
 
     private static func inkColour(dark: Bool) -> NSColor {
-        dark ? NSColor(white: 1, alpha: 0.552) : NSColor(white: 0, alpha: 0.498)
+        if OSDBannerService.reduceTransparency { return OSDBannerService.reducedBadgeInk(dark: dark) }
+        return dark ? NSColor(white: 1, alpha: 0.552) : NSColor(white: 0, alpha: 0.498)
     }
 
     @available(*, unavailable)
