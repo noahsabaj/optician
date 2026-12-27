@@ -66,4 +66,31 @@ extension OSDBannerService {
     static let glassShimmerDuration: TimeInterval = 0.30
     static let glassShimmerReturnDelay: TimeInterval = 0.50
     static let glassShimmerReturnDuration: TimeInterval = 0.20
+
+    /// How each input gets to its open or closed value.
+    static func glassLegs(shown: Bool) -> [OSDGlassRamp.Leg] {
+        let curve = shown ? glassInCurve : glassOutCurve
+        // Nothing on the way out: sharpening under a leaving capsule reads as a pop. The entry's first leg
+        // resets it at alpha 0.
+        let shimmer: [OSDGlassRamp.Leg] = shown ? [
+            .init("backdropScale", glassBackdropScale, 0.01, curve),
+            .init("backdropScale", glassShimmerScale, glassShimmerDuration, glassSettleInCurve, delay: glassShimmerDelay),
+            .init("backdropScale", glassBackdropScale, glassShimmerReturnDuration, glassSettleInCurve, delay: glassShimmerReturnDelay)
+        ] : []
+        return [
+            .init("inputBlurRadius", shown ? glassBlurStep : glassBlur.closed,
+                  shown ? glassBlurStepDuration : glassBlurOutDuration, curve),
+            .init("inputBlurRadius", shown ? glassBlur.open : glassBlur.closed,
+                  shown ? glassBlurRiseDuration : 0.01, shown ? glassBlurInCurve : curve,
+                  delay: shown ? glassBlurRiseDelay : 0.01),
+            .init("inputInnerRefractionHeight", shown ? glassRefractionHeight.open : glassRefractionHeight.closed,
+                  shown ? glassRefractionHeightDuration : glassBendOutDuration, shown ? glassBendInCurve : curve),
+            .init("inputInnerRefractionAmount", shown ? glassBend.open : glassBend.closed,
+                  shown ? glassBendInDuration : glassBendOutDuration, shown ? glassBendInCurve : curve),
+            .init("inputFaceOpacity", shown ? glassTint.open : glassTint.closed,
+                  shown ? glassInDuration : glassTintOutDuration, curve),
+            .init("inputKeyFillHighlightAmount", shown ? glassHighlight.open : glassHighlight.closed,
+                  shown ? glassRimInDuration : glassRimOutDuration, shown ? glassRimInCurve : curve)
+        ] + shimmer
+    }
 }

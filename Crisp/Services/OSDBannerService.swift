@@ -565,14 +565,10 @@ struct OSDGlass {
         guard let layer = Self.backdrop(in: view.layer),
               let tunedClass = Self.tunedClass(for: type(of: layer)) else { return nil }
         if layer.value(forKey: Self.targetsKey) == nil {
-            layer.setValue([
-                "inputBlurRadius": OSDBannerService.glassBlur.closed,
-                "inputInnerRefractionAmount": OSDBannerService.glassBend.closed,
-                "inputFaceOpacity": OSDBannerService.glassTint.closed,
-                "inputInnerRefractionHeight": OSDBannerService.glassRefractionHeight.closed,
-                "inputKeyFillHighlightAmount": OSDBannerService.glassHighlight.closed,
-                "backdropScale": OSDBannerService.glassBackdropScale
-            ], forKey: Self.targetsKey)
+            // Closed, as an exit leaves it.
+            var closed = ["backdropScale": OSDBannerService.glassBackdropScale]
+            for leg in OSDBannerService.glassLegs(shown: false) { closed[leg.key] = leg.to }
+            layer.setValue(closed, forKey: Self.targetsKey)
         }
         if !layer.isKind(of: tunedClass) { object_setClass(layer, tunedClass) }
         layer.filters = layer.filters

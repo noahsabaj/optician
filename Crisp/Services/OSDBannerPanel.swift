@@ -222,7 +222,6 @@ final class OSDBannerPanel: NSPanel {
     /// Layers exist only once the window is on screen; retried on later run loop turns.
     private func openGlass(_ shown: Bool, attempt: Int = 0) {
         guard let glass else { return }
-        let service = OSDBannerService.self
         guard let layer = glass.tunedBackdrop() else {
             if shown && attempt < 10 {
                 DispatchQueue.main.async { [weak self] in
@@ -237,47 +236,7 @@ final class OSDBannerPanel: NSPanel {
             backdrop = layer
             startKeepAlive()
         }
-        let curve = shown ? service.glassInCurve : service.glassOutCurve
-        let inTime = service.glassInDuration
-        glass.ramp(layer, [
-            .init("inputBlurRadius", shown ? service.glassBlurStep : service.glassBlur.closed,
-                  shown ? service.glassBlurStepDuration : service.glassBlurOutDuration,
-                  shown ? service.glassInCurve : curve),
-            .init("inputBlurRadius", shown ? service.glassBlur.open : service.glassBlur.closed,
-                  shown ? service.glassBlurRiseDuration : 0.01,
-                  shown ? service.glassBlurInCurve : curve,
-                  delay: shown ? service.glassBlurRiseDelay : 0.01),
-            .init("inputInnerRefractionHeight",
-                  shown ? service.glassRefractionHeight.open : service.glassRefractionHeight.closed,
-                  shown ? service.glassRefractionHeightDuration : service.glassBendOutDuration,
-                  shown ? service.glassBendInCurve : curve),
-            .init("inputInnerRefractionAmount", shown ? service.glassBend.open : service.glassBend.closed,
-                  shown ? service.glassBendInDuration : service.glassBendOutDuration,
-                  shown ? service.glassBendInCurve : curve),
-            .init("inputFaceOpacity", shown ? service.glassTint.open : service.glassTint.closed,
-                  shown ? inTime : service.glassTintOutDuration, curve),
-            .init("inputKeyFillHighlightAmount",
-                  shown ? service.glassHighlight.open : service.glassHighlight.closed,
-                  shown ? service.glassRimInDuration : service.glassRimOutDuration,
-                  shown ? service.glassRimInCurve : curve)
-        ] + shimmerLegs(shown: shown, curve: curve))
-    }
-
-    private func shimmerLegs(shown: Bool, curve: CAMediaTimingFunction) -> [OSDGlassRamp.Leg] {
-        let service = OSDBannerService.self
-        guard service.drawsMacOS27Capsule else { return [] }
-        guard shown else {
-            // Nothing on the way out: sharpening under a leaving capsule reads as a pop. The entry's first
-            // leg resets it at alpha 0.
-            return []
-        }
-        return [
-            .init("backdropScale", service.glassBackdropScale, 0.01, curve),
-            .init("backdropScale", service.glassShimmerScale, service.glassShimmerDuration,
-                  service.glassSettleInCurve, delay: service.glassShimmerDelay),
-            .init("backdropScale", service.glassBackdropScale, service.glassShimmerReturnDuration,
-                  service.glassSettleInCurve, delay: service.glassShimmerReturnDelay)
-        ]
+        glass.ramp(layer, OSDBannerService.glassLegs(shown: shown))
     }
 
     private static func ramp(_ layer: CALayer, _ keyPath: String, to value: Any,
