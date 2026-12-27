@@ -208,27 +208,20 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
     /// Returns once the mode holds 0.3 s: on Intel WindowServer replaced a mode that had held once during
     /// registration (#284).
     private func applyConfiguredResolution(_ displayID: CGDirectDisplayID, config: VirtualDisplayConfig) async {
-        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
         let scale = config.startsHiDPI == true ? 2 : 1
-        let width = config.width / scale
-        let height = config.height / scale
+        let isConfigured = { (mode: CGDisplayMode) in
+            mode.pixelWidth == config.width && mode.pixelHeight == config.height
+                && mode.width == config.width / scale && mode.height == config.height / scale
+                && abs(mode.refreshRate - config.refreshRate) < 0.5
+        }
         for _ in 0..<10 {
-            if let cur = CGDisplayCopyDisplayMode(displayID),
-               cur.width == width, cur.height == height,
-               cur.pixelWidth == config.width, cur.pixelHeight == config.height,
-               abs(cur.refreshRate - config.refreshRate) < 0.5 {
+            if let cur = CGDisplayCopyDisplayMode(displayID), isConfigured(cur) {
                 guard await ReconfigEvents.shared.next(for: displayID, matching: .setModeFlag, timeout: 0.3) else {
                     return
                 }
                 continue
             }
-            guard let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode],
-                  let target = modes.first(where: {
-                      $0.pixelWidth == config.width && $0.pixelHeight == config.height
-                          && $0.width == width && $0.height == height
-                          && abs($0.refreshRate - config.refreshRate) < 0.5
-                  })
-            else {
+            guard let target = CGHelpers.allModes(of: displayID).first(where: isConfigured) else {
                 await ReconfigEvents.shared.next(for: displayID, matching: .setModeFlag, timeout: 0.3)
                 continue
             }

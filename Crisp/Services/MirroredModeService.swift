@@ -41,7 +41,7 @@ final class MirroredModeService: ObservableObject {
     /// A stop has no real mode: a negative id marks it, and `switchTo` routes it here.
     static func stopMode(width: Int, height: Int) -> DisplayMode {
         DisplayMode(id: -Int32(width), width: width, height: height, pixelWidth: width * 2, pixelHeight: height * 2,
-                    refreshRate: 0, isHiDPI: true, isNative: false)
+                    refreshRate: 0, isHiDPI: true)
     }
 
     // MARK: - Apply / Restore
@@ -291,26 +291,20 @@ final class MirroredModeService: ObservableObject {
 
     /// Retries while WindowServer enumerates the fresh display; prefers the highest refresh rate.
     private func setLooksLike(width: Int, height: Int, on virtualID: CGDirectDisplayID) async -> Bool {
-        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+        let isTwin = { (mode: CGDisplayMode) in mode.width == width && mode.height == height && mode.pixelWidth == width * 2 }
         for attempt in 0..<10 {
             if attempt > 0 {
                 await ReconfigEvents.shared.next(for: virtualID,
                                                  matching: [.setModeFlag, .addFlag], timeout: 0.4)
             }
-            if let cur = CGDisplayCopyDisplayMode(virtualID),
-               cur.width == width, cur.height == height, cur.pixelWidth == width * 2 { return true }
-            guard let modes = CGDisplayCopyAllDisplayModes(virtualID, options) as? [CGDisplayMode],
-                  let target = modes.filter({
-                      $0.width == width && $0.height == height && $0.pixelWidth == width * 2
-                  }).max(by: { $0.refreshRate < $1.refreshRate })
-            else { continue }
+            if let cur = CGDisplayCopyDisplayMode(virtualID), isTwin(cur) { return true }
+            guard let target = CGHelpers.allModes(of: virtualID).filter(isTwin)
+                .max(by: { $0.refreshRate < $1.refreshRate }) else { continue }
             if await ResolutionService.applyModeSync(target, on: virtualID) { return true }
         }
         // Distinguish "twin never enumerated" from "apply kept failing".
-        let options2 = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
-        let seen = (CGDisplayCopyAllDisplayModes(virtualID, options2) as? [CGDisplayMode]) ?? []
-        let hasTwin = seen.contains { $0.width == width && $0.height == height && $0.pixelWidth == width * 2 }
-        Self.log.error("setLooksLike \(width)x\(height) on \(virtualID): gave up after 10 attempts, \(seen.count) modes enumerated, HiDPI twin \(hasTwin ? "present (apply failed)" : "never minted")")
+        let seen = CGHelpers.allModes(of: virtualID)
+        Self.log.error("setLooksLike \(width)x\(height) on \(virtualID): gave up after 10 attempts, \(seen.count) modes enumerated, HiDPI twin \(seen.contains(where: isTwin) ? "present (apply failed)" : "never minted")")
         return false
     }
 
