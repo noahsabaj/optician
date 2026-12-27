@@ -560,12 +560,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
 
     /// Battery presence is the lid-independent laptop test for Clamshell Sleep: the built-in
     /// panel can vanish from the display list entirely while the lid is closed.
-    static let hasBattery: Bool = {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        guard service != 0 else { return false }
-        IOObjectRelease(service)
-        return true
-    }()
+    static let hasBattery = IORegistry.first(ofClass: "AppleSmartBattery") { _ in true } ?? false
 
     /// Throwaway virtual display held while blinking a portable's sole active display, to
     /// block Clamshell Sleep (see softReconnect). Fixed product/serial so macOS doesn't

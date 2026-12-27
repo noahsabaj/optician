@@ -393,6 +393,8 @@ enum CrispControlModel {
     struct Refusal: Error {
         let message: String
         init(_ message: String) { self.message = message }
+
+        static let unknownDisplay = Refusal("display not found")
     }
 
     /// The display a request names. `connected` also refuses one Crisp holds disconnected.
@@ -400,7 +402,7 @@ enum CrispControlModel {
         of request: CrispControlRequest, in displays: [CrispControlDisplay], connected: Bool = false
     ) throws(Refusal) -> CrispControlDisplay {
         guard hasDisplaySelector(request) else { throw Refusal("display is required") }
-        guard let display = target(of: request, in: displays) else { throw Refusal("display not found") }
+        guard let display = target(of: request, in: displays) else { throw Refusal.unknownDisplay }
         guard !connected || display.connected ?? true else { throw Refusal("display is not connected") }
         return display
     }
@@ -443,7 +445,7 @@ enum CrispControlModel {
     ) throws(Refusal) -> CrispControlResult {
         if request.command == .getBrightnessBoost {
             guard let state = brightnessBoostState(try display(of: request, in: displays).id) else {
-                throw Refusal("display not found")
+                throw Refusal.unknownDisplay
             }
             return .init(response: .init(brightnessBoost: state))
         }

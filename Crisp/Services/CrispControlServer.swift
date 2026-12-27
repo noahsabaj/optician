@@ -113,7 +113,7 @@ final class CrispControlServer {
     }
 
     private func online(_ id: UInt32) throws(Refusal) -> DisplayInfo {
-        guard let display = displayManager.displays.withID(id) else { throw Refusal("display not found") }
+        guard let display = displayManager.displays.withID(id) else { throw Refusal.unknownDisplay }
         return display
     }
 
@@ -275,7 +275,7 @@ final class CrispControlServer {
 
     private func rotate(_ change: CrispControlRotationChange) async throws(Refusal) -> CrispControlResponse {
         let display = try online(change.displayID)
-        guard let rotation = DisplayRotation(rawValue: change.degrees) else { throw Refusal("display not found") }
+        guard let rotation = DisplayRotation(rawValue: change.degrees) else { throw Refusal.unknownDisplay }
         guard await displayManager.rotate(display, to: rotation) else {
             throw Refusal("the window server refused the rotation")
         }
@@ -432,7 +432,7 @@ final class CrispControlServer {
         } else if let display = displayManager.displays.withUUID(change.uuid) {
             outcome = await displayManager.disconnect(display)
         } else {
-            throw Refusal("display not found")
+            throw Refusal.unknownDisplay
         }
         if case let .failure(error) = outcome { throw Refusal(error.description) }
     }

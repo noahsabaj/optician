@@ -403,8 +403,8 @@ private struct DisplayPicture: View {
         // The selected display points at its settings with a notch below the row (row bottom padding is 16).
         .overlay(alignment: .bottom) {
             if isSelected {
-                SelectionNotch().fill(Color(nsColor: .windowBackgroundColor))
-                    .overlay(SelectionNotch().stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+                CalloutTip(pointsUp: true).fill(Color(nsColor: .windowBackgroundColor))
+                    .overlay(CalloutTip(pointsUp: true).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
                     .frame(width: 18, height: 9)
                     .offset(y: 16.5)
             }
@@ -413,16 +413,6 @@ private struct DisplayPicture: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(display.name)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-private struct SelectionNotch: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        return path
     }
 }
 

@@ -40,13 +40,7 @@ final class HiDPIService: @unchecked Sendable {
 
     /// False on chips that never render a HiDPI backing larger than the panel (#174); see
     /// docs/display-notes.md (HiDPIService).
-    static let smoothScalingSupported: Bool = {
-        var size = 0
-        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return true }
-        var buf = [UInt8](repeating: 0, count: size)
-        guard sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0) == 0 else { return true }
-        return !(String(bytes: buf.prefix { $0 != 0 }, encoding: .utf8)?.hasPrefix("Apple A") ?? false)
-    }()
+    static let smoothScalingSupported = Sysctl.chip?.hasPrefix("Apple A") != true
 
     /// Injects the dense HiDPI ladder into the override plist and re-probes; skips the privileged write
     /// when the plist already matches. See docs/display-notes.md (HiDPIService).

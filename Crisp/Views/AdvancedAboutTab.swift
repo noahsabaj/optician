@@ -101,15 +101,7 @@ private enum DebugInfo {
 
     /// The model identifier and chip, as the bug template asks: "Mac16,1, Apple M4 Pro".
     static func macModel() -> String {
-        [sysctl("hw.model"), sysctl("machdep.cpu.brand_string")].compactMap { $0 }.joined(separator: ", ")
-    }
-
-    private static func sysctl(_ name: String) -> String? {
-        var size = 0
-        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
-        return String(bytes: buffer.prefix { $0 != 0 }, encoding: .utf8)
+        [Sysctl.string("hw.model"), Sysctl.chip].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// Crisp's log lines from the last 30 minutes, as the bug template's `log show --last 30m`: every run in

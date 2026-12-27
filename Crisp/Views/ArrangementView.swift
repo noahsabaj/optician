@@ -233,7 +233,7 @@ struct DisplayNameBadge: View {
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill)
             )
-            BadgeTail()
+            CalloutTip()
                 .fill(fill)
                 .frame(width: 12, height: 6)
         }
@@ -269,14 +269,15 @@ private struct BadgeAbove: ViewModifier {
     }
 }
 
-private struct BadgeTail: Shape {
+/// The tip of a callout, open at its base.
+struct CalloutTip: Shape {
+    var pointsUp = false
+
     func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.midX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.closeSubpath()
-        return p
+        let (base, tip) = pointsUp ? (rect.maxY, rect.minY) : (rect.minY, rect.maxY)
+        return Path {
+            $0.addLines([CGPoint(x: rect.minX, y: base), CGPoint(x: rect.midX, y: tip), CGPoint(x: rect.maxX, y: base)])
+        }
     }
 }
 

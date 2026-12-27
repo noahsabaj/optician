@@ -857,13 +857,12 @@ extension AppDelegate {
         }
     }
 
-    /// Whether WindowServer can image the window. Through dlsym: the API is deprecated and warnings
+    /// Whether WindowServer can image the window. Looked up by name: the API is deprecated and warnings
     /// are errors; ScreenCaptureKit asks for Screen Recording.
     private static func windowHasSurface(_ window: NSWindow) -> Bool {
         typealias CreateImage = @convention(c)
             (CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption) -> Unmanaged<CGImage>?
-        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return false }
-        let create = unsafeBitCast(sym, to: CreateImage.self)
+        guard let create = privateSymbol(nil, "CGWindowListCreateImage", as: CreateImage.self) else { return false }
         let image = create(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming])
         image?.release()
         return image != nil
