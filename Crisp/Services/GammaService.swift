@@ -129,38 +129,13 @@ final class GammaService: @unchecked Sendable {
     /// Keyed by the display's UUID, not CGDirectDisplayID (#32; docs/brightness-notes.md).
     @MainActor
     func saveState(_ adj: GammaAdjustment, for display: DisplayInfo) {
-        let dict: [String: Any] = [
-            "contrast": adj.contrast,
-            "gammaVal": adj.gammaVal,
-            "gain": adj.gain,
-            "colorTemperature": adj.colorTemperature,
-            "rGamma": adj.rGamma, "gGamma": adj.gGamma, "bGamma": adj.bGamma,
-            "rGain": adj.rGain, "gGain": adj.gGain, "bGain": adj.bGain,
-            "quantizationLevels": adj.quantizationLevels,
-            "isInverted": adj.isInverted,
-            "isPaused": adj.isPaused
-        ]
-        UserDefaults.standard.set(dict, forKey: GammaPersistenceKey.uuidKey(for: display.displayUUID))
+        UserDefaults.standard.set(adj.saved, forKey: GammaPersistenceKey.uuidKey(for: display.displayUUID))
     }
 
     @MainActor
     func loadSavedState(for display: DisplayInfo) -> GammaAdjustment? {
-        guard let dict = UserDefaults.standard.dictionary(forKey: GammaPersistenceKey.uuidKey(for: display.displayUUID)) else { return nil }
-        var adj = GammaAdjustment()
-        adj.contrast           = dict["contrast"]           as? Double ?? 0
-        adj.gammaVal           = dict["gammaVal"]           as? Double ?? 0
-        adj.gain               = dict["gain"]               as? Double ?? 0
-        adj.colorTemperature   = dict["colorTemperature"]   as? Double ?? 0
-        adj.rGamma             = dict["rGamma"]             as? Double ?? 0
-        adj.gGamma             = dict["gGamma"]             as? Double ?? 0
-        adj.bGamma             = dict["bGamma"]             as? Double ?? 0
-        adj.rGain              = dict["rGain"]              as? Double ?? 0
-        adj.gGain              = dict["gGain"]              as? Double ?? 0
-        adj.bGain              = dict["bGain"]              as? Double ?? 0
-        adj.quantizationLevels = dict["quantizationLevels"] as? Int    ?? 256
-        adj.isInverted         = dict["isInverted"]         as? Bool   ?? false
-        adj.isPaused           = dict["isPaused"]           as? Bool   ?? false
-        return adj
+        UserDefaults.standard.dictionary(forKey: GammaPersistenceKey.uuidKey(for: display.displayUUID))
+            .flatMap(GammaAdjustment.init(saved:))
     }
 
     @MainActor
