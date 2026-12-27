@@ -75,13 +75,6 @@ final class BrightnessService: @unchecked Sendable {
     /// One animator per display. Accessed only on the main thread.
     private var animators: [CGDirectDisplayID: BrightnessAnimator] = [:]
 
-    private func animator(for displayID: CGDirectDisplayID) -> BrightnessAnimator {
-        if let existing = animators[displayID] { return existing }
-        let a = BrightnessAnimator()
-        animators[displayID] = a
-        return a
-    }
-
     /// Cancel any running brightness animation for a display.
     /// Call this before starting an instant (non-animated) change.
     @MainActor
@@ -204,10 +197,7 @@ final class BrightnessService: @unchecked Sendable {
                 // macOS already moved the backlight: glide the displayed value, no hardware write. Sub-0.5%
                 // moves are imperceptible, so those are just set.
                 if animated, abs(b - display.brightness) >= 0.5 {
-                    animator(for: displayID).animate(
-                        from: display.brightness, to: b,
-                        steps: max(8, Int(1.0 / 0.008)), duration: 1.0
-                    ) { [weak display] value, _ in
+                    animators.animator(for: displayID).animate(from: display.brightness, to: b, duration: 1.0) { [weak display] value, _ in
                         display?.brightness = value
                     }
                 } else {
@@ -357,7 +347,7 @@ final class BrightnessService: @unchecked Sendable {
         let from = self.linearBrightness(for: displayID) ?? target
         noteManualBrightnessChange(display, value: display.brightness)
 
-        let anim = animator(for: displayID)
+        let anim = animators.animator(for: displayID)
         let estimatedTarget = CombinedBrightnessMath.estimatedBuiltinPercent(forLinear: target)
         let steppingUp = target >= from
         // Keep pendingTarget in 0...100 percent, not 0...1 linear: a handoff to per-display keys must step from
@@ -369,8 +359,8 @@ final class BrightnessService: @unchecked Sendable {
             from: from,
             to: target,
             reportedTarget: initialReported,
-            steps: max(8, Int(duration / 0.016)),
-            duration: duration
+            duration: duration,
+            interval: 0.016
         ) { [weak self, weak display, weak anim] value, isLast in
             guard let anim else { return }
             let animGen = anim.currentGeneration
@@ -641,12 +631,10 @@ final class BrightnessService: @unchecked Sendable {
         let target = max(0.0, min(display.maxBrightness, targetBrightness))
         if !isAutoAdjust { noteManualBrightnessChange(display, value: target) }
 
-        // ~125 Hz: NSSlider renders discretely, so the step rate is the knob's frame rate.
-        // One step applies at once when the user turned smooth changes off (#272).
+        // At once when the user turned smooth changes off (#272).
         let instant = !isAutoAdjust && !display.isBuiltin && !SettingsService.shared.smoothBrightnessChanges
-        let smoothSteps = instant ? 1 : max(8, Int(duration / 0.008))
-        animator(for: display.displayID).animate(
-            from: display.brightness, to: target, steps: smoothSteps, duration: duration
+        animators.animator(for: display.displayID).animate(
+            from: display.brightness, to: target, duration: instant ? 0 : duration
         ) { [weak display] level, _ in
             if let display { self.write(level, for: display) }
         }

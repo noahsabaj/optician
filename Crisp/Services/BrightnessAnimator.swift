@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // MARK: - BrightnessAnimator
@@ -33,34 +34,33 @@ final class BrightnessAnimator: @unchecked Sendable {
         reportedTargetValue = value
     }
 
-    /// `handler(value, isLast)` runs once per step on main.
+    /// `handler(value, isLast)` runs once per step on main. A duration of 0 applies `to` at once.
+    /// ~125 Hz unless a step costs more: NSSlider renders discretely, so the step rate is the knob's frame rate.
     func animate(
         from: Double,
         to: Double,
         reportedTarget: Double? = nil,
-        steps: Int,
         duration: TimeInterval,
+        interval: TimeInterval = 0.008,
         handler: @escaping (Double, Bool) -> Void
     ) {
         cancel()
 
-        guard abs(to - from) > 0.001, steps > 1 else {
+        guard abs(to - from) > 0.001, duration > 0 else {
             handler(to, true)
             return
         }
 
-        let clampedSteps = max(2, steps)
         currentStep = 0
-        totalSteps = clampedSteps
+        totalSteps = max(8, Int(duration / interval))
         startValue = from
         targetValue = to
         reportedTargetValue = reportedTarget ?? to
         stepHandler = handler
-        let interval = duration / Double(clampedSteps)
 
         // .common mode keeps the timer firing during event tracking (menu panel
         // open, scrolling); in .default mode it stalls and the fade looks ~10fps.
-        let t = Timer(timeInterval: interval, repeats: true) { [weak self] t in
+        let t = Timer(timeInterval: duration / Double(totalSteps), repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
             self.currentStep += 1
             let progress = Double(self.currentStep) / Double(self.totalSteps)
@@ -77,5 +77,15 @@ final class BrightnessAnimator: @unchecked Sendable {
         }
         timer = t
         RunLoop.main.add(t, forMode: .common)
+    }
+}
+
+extension [CGDirectDisplayID: BrightnessAnimator] {
+    /// The display's own, made at its first use.
+    mutating func animator(for displayID: CGDirectDisplayID) -> BrightnessAnimator {
+        if let existing = self[displayID] { return existing }
+        let animator = BrightnessAnimator()
+        self[displayID] = animator
+        return animator
     }
 }

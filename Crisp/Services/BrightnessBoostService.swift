@@ -15,11 +15,8 @@ final class BrightnessBoostService {
     private var maxAnimators: [CGDirectDisplayID: BrightnessAnimator] = [:]
 
     private func animateMaxBrightness(to target: Double, for display: DisplayInfo) {
-        let animator = maxAnimators[display.displayID] ?? BrightnessAnimator()
-        maxAnimators[display.displayID] = animator
-        animator.animate(
-            from: display.maxBrightness, to: target,
-            steps: max(8, Int(0.2 / 0.008)), duration: 0.2
+        maxAnimators.animator(for: display.displayID).animate(
+            from: display.maxBrightness, to: target, duration: 0.2
         ) { [weak display] value, _ in
             display?.maxBrightness = value
         }
@@ -218,12 +215,7 @@ final class BrightnessBoostService {
             return
         }
         collapsingDisplays.insert(displayID)
-        let animator = maxAnimators[displayID] ?? BrightnessAnimator()
-        maxAnimators[displayID] = animator
-        animator.animate(
-            from: 1.0, to: 0.0,
-            steps: max(8, Int(0.35 / 0.008)), duration: 0.35
-        ) { [weak self, weak display] p, isLast in
+        maxAnimators.animator(for: displayID).animate(from: 1.0, to: 0.0, duration: 0.35) { [weak self, weak display] p, isLast in
             guard let self else { return }
             guard let display else {
                 // Deallocated mid-collapse (disconnect): drop the marker so a reused ID is not stuck muted.

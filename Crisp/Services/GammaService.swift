@@ -95,10 +95,8 @@ final class GammaService: @unchecked Sendable {
             saveState(adj, for: display)
         }
         if fade > 0, !adj.isPaused, shown != adj {
-            let animator = fades[displayID] ?? BrightnessAnimator()
-            fades[displayID] = animator
             // 60 steps a second: a table write takes about 0.06 ms.
-            animator.animate(from: 0, to: 1, steps: Int(fade * 60), duration: fade) { [weak self] fraction, isLast in
+            fades.animator(for: displayID).animate(from: 0, to: 1, duration: fade, interval: 1.0 / 60) { [weak self] fraction, isLast in
                 guard let self else { return }
                 if isLast {
                     self.show(adj, on: displayID)
