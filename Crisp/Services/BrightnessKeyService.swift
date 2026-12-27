@@ -33,9 +33,11 @@ final class BrightnessKeyService: @unchecked Sendable {
     private var runLoopSource: CFRunLoopSource?
     /// Retained Unmanaged reference passed into the C callback. Released in stop().
     private var selfRetained: Unmanaged<BrightnessKeyService>?
-    /// systemUptime of the last tap disable. retryUntilArmed waits rearmSettleDelay past it, since a re-arm
-    /// during an unresolved revoke freezes input.
+    /// systemUptime of the last tap disable; 0 before the first, so the initial grant arms at once.
     private var disabledAt: TimeInterval = 0
+    /// Outlasts the AXIsProcessTrusted()/TCC lag after a revoke; re-arming earlier churns and freezes input.
+    private static let rearmSettleDelay: TimeInterval = 3.0
+    private var isSettled: Bool { ProcessInfo.processInfo.systemUptime - disabledAt >= Self.rearmSettleDelay }
     /// What the tap thread and the main thread share.
     private struct TapState {
         /// The current tap has received an event. On macOS 27.3 a tap made under "Choose Apps" never does (KeyAccess).
@@ -88,11 +90,9 @@ final class BrightnessKeyService: @unchecked Sendable {
     var asked = false
 
     var access: KeyAccess {
-        var split = false
-        if #available(macOS 27.3, *) { split = true }
-        return .resolve(
-            splitPermissions: split, axTrusted: AXIsProcessTrusted(),
-            postAccess: split && CGPreflightPostEventAccess(),
+        .resolve(
+            splitPermissions: KeyAccess.isSplit, axTrusted: AXIsProcessTrusted(),
+            postAccess: KeyAccess.isSplit && CGPreflightPostEventAccess(),
             heardEvent: tapState.withLock { $0.heardEvent }, trustedSinceLaunch: trustedSinceLaunch)
     }
 
@@ -118,9 +118,10 @@ final class BrightnessKeyService: @unchecked Sendable {
     // MARK: - Start / Stop
 
     /// Starts the tap whenever trust is effective, not only at launch: after an upgrade the launch-time
-    /// check can read false while macOS re-validates the bundle.
+    /// check can read false while macOS re-validates the bundle. At each activation and panel open, so a grant
+    /// works at once. Never without trust: making a tap then shows the system's prompt.
     func startIfTrusted() {
-        if AXIsProcessTrusted() { start() }
+        if isSettled, AXIsProcessTrusted() { start() }
     }
 
     /// Safe to call multiple times: a running tap is not re-created.
@@ -187,55 +188,44 @@ final class BrightnessKeyService: @unchecked Sendable {
     }
 
     // MARK: - Accessibility retry
-    // No system notification exists for trust changes, so poll and retry on app activation. Never give up
-    // after a timeout: the feature would stay dead until a restart.
+    // No system notification exists for trust changes, so poll. Never give up after a timeout: the feature would
+    // stay dead until a restart.
 
     private var pollTimer: Timer?
-    private var activationObserver: NSObjectProtocol?
 
     private func retryUntilArmed() {
-        // ponytail: unbounded 2s poll; tapCreate is cheap. The activation observer makes it feel instant.
-        if pollTimer == nil {
-            Self.log.notice("key tap refused (Accessibility not granted for this build?), retrying every 2 s")
-            pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
-                // The timer stays out of the main-actor block below. Handing it in reads as
-                // a race even though both halves run on the main run loop.
-                guard let self else { timer.invalidate(); return }
-                // Scheduled from the main actor, so it fires on the main run loop.
-                MainActor.assumeIsolated { self.armIfSettled() }
-            }
-        }
-        if activationObserver == nil {
-            activationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.armIfSettled() }
-            }
+        // ponytail: unbounded 2s poll; tapCreate is cheap. startIfTrusted makes it feel instant.
+        guard pollTimer == nil else { return }
+        Self.log.notice("key tap refused (Accessibility not granted for this build?), retrying every 2 s")
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
+            // The timer stays out of the main-actor block below. Handing it in reads as
+            // a race even though both halves run on the main run loop.
+            guard let self else { timer.invalidate(); return }
+            // Scheduled from the main actor, so it fires on the main run loop.
+            MainActor.assumeIsolated { self.armIfSettled() }
         }
     }
 
-    /// Outlasts the AXIsProcessTrusted()/TCC lag after a revoke; re-arming earlier churns and freezes input.
-    private static let rearmSettleDelay: TimeInterval = 3.0
-
-    /// disabledAt is 0 on the initial grant flow, so this arms immediately then.
     private func armIfSettled() {
-        guard ProcessInfo.processInfo.systemUptime - disabledAt >= Self.rearmSettleDelay else { return }
+        guard isSettled else { return }
         let trusted = AXIsProcessTrusted()
         // A removal can disable the tap before the watchdog sees trust drop.
         if !trusted { trustedSinceLaunch = false }
         // On 27.3 a "Choose Apps" grant with no app set to Always lets the tap be made while trust reads false;
-        // the watchdog then tears it down every 4 s.
-        if #available(macOS 27.3, *), !trusted { return }
-        start()
+        // the watchdog then tears it down every 4 s. Before 27.3 making the tap is the only sure test (see start).
+        if trusted || !KeyAccess.isSplit { start() }
     }
 
     private func stopRetrying() {
         pollTimer?.invalidate()
         pollTimer = nil
-        if let obs = activationObserver {
-            NotificationCenter.default.removeObserver(obs)
-            activationObserver = nil
-        }
+    }
+
+    /// After a disable or a revoke: the retry arms it again once trust has settled.
+    private func tearDownAfterDisable() {
+        disabledAt = ProcessInfo.processInfo.systemUptime
+        stop()
+        retryUntilArmed()
     }
 
     // MARK: - Trust watchdog
@@ -255,9 +245,7 @@ final class BrightnessKeyService: @unchecked Sendable {
                 guard self.eventTap != nil, !AXIsProcessTrusted() else { return }
                 Self.log.notice("Accessibility trust dropped, tearing the key tap down")
                 self.trustedSinceLaunch = false
-                self.disabledAt = ProcessInfo.processInfo.systemUptime
-                self.stop()
-                self.retryUntilArmed()
+                self.tearDownAfterDisable()
             }
         }
     }
@@ -283,13 +271,7 @@ final class BrightnessKeyService: @unchecked Sendable {
         if type.rawValue == CGEventType.tapDisabledByTimeout.rawValue ||
            type.rawValue == CGEventType.tapDisabledByUserInput.rawValue {
             Self.log.notice("key tap disabled by the system (\(type.rawValue == CGEventType.tapDisabledByTimeout.rawValue ? "timeout" : "user input", privacy: .public)), re-arming after settle")
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.disabledAt = ProcessInfo.processInfo.systemUptime
-                    self.stop()
-                    self.retryUntilArmed()
-                }
-            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.tearDownAfterDisable() } }
             return Unmanaged.passUnretained(event)
         }
 
@@ -404,38 +386,20 @@ final class BrightnessKeyService: @unchecked Sendable {
 
     /// Brightness key-down routing from both the media-key and raw-keyDown paths. True consumes the event.
     private func routeBrightnessPress(up: Bool, fine: Bool) -> Bool {
-        // Explicit targets (allDisplays/selected) win; underCursor, or a selected set with nothing attached,
-        // falls through.
-        if explicitTargets() != nil {
-            Task { @MainActor in
-                if let targets = self.explicitTargets() { self.adjustDisplays(targets, up: up, fine: fine) }
-            }
-            // Consume: macOS must not also bump the built-in.
-            return true
-        }
-
-        let mouseLocation = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }),
-              let displayID = screen.displayIDIfKnown
-        else {
+        let targets: [DisplayInfo]
+        if let explicit = explicitTargets() {
+            // Also when the built-in is among them: macOS must not bump it as well.
+            targets = explicit
+        } else if let display = DisplayManagerAccessor.shared.underPointer, !display.isBuiltin {
+            targets = [display]
+        } else {
+            // Consume only on a live, controllable external: leaving clamshell leaves NSScreen reporting a stale
+            // external, and consuming there swallowed the press (built-in dead ~30s). Fail safe: pass through when
+            // unsure (#12).
             return false
         }
-
-        // Consume only when the cursor is on a live, controllable external: leaving clamshell leaves NSScreen
-        // reporting a stale external, and consuming there swallowed the press (built-in dead ~30s). Fail safe:
-        // pass through when unsure (#12).
-        guard let display = DisplayManagerAccessor.shared.displays.first(where: { $0.displayID == displayID }),
-              !display.isBuiltin
-        else {
-            return false
-        }
-
-        Task { @MainActor in
-            let displays = DisplayManagerAccessor.shared.displays
-            guard let display = displays.first(where: { $0.displayID == displayID }) else { return }
-            self.adjustDisplays([display], up: up, fine: fine)
-        }
-
+        // After the answer, which the tap's thread waits for.
+        Task { adjustDisplays(targets, up: up, fine: fine) }
         return true
     }
 
@@ -450,22 +414,15 @@ final class BrightnessKeyService: @unchecked Sendable {
             let service = VolumeService.shared
             // Several targets (identical monitors, a selection) each step from their own level.
             for target in targets {
-                switch keyCode {
-                case Self.nxKeytypeMute:
+                if keyCode == Self.nxKeytypeMute {
                     service.toggleMute(for: target)
-                case Self.nxKeytypeSoundUp:
-                    service.setVolume(BrightnessKeySteps.next(from: target.volume, up: true, fine: fine), for: target)
-                default:
-                    service.setVolume(BrightnessKeySteps.next(from: target.volume, up: false, fine: fine), for: target)
+                } else {
+                    let up = keyCode == Self.nxKeytypeSoundUp
+                    service.setVolume(BrightnessKeySteps.next(from: target.volume, up: up, fine: fine), for: target)
                 }
             }
-            if let screen = NSScreen.screen(for: primary.displayID) {
-                BrightnessHUDService.shared.show(
-                    level: primary.volume,
-                    image: primary.volume <= 0 ? .mute : .volume,
-                    on: screen
-                )
-            }
+            BrightnessHUDService.shared.show(
+                level: primary.volume, image: primary.volume <= 0 ? .mute : .volume, on: primary.displayID)
         }
         // Consume: macOS must not also show its "no volume control" OSD.
         return true
@@ -490,16 +447,8 @@ final class BrightnessKeyService: @unchecked Sendable {
     /// Steps brightness for a shortcut from Settings > Keyboard Shortcuts (#160). Same stops, fades, banner
     /// and targets as the keys, but it moves the built-in itself: a shortcut has no event to pass through.
     func adjustFromShortcut(up: Bool, fine: Bool = false) {
-        if let targets = explicitTargets() {
-            adjustDisplays(targets, up: up, fine: fine)
-            return
-        }
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
-              let displayID = screen.displayIDIfKnown,
-              let display = DisplayManagerAccessor.shared.displays.first(where: { $0.displayID == displayID })
-        else { return }
-        adjustDisplays([display], up: up, fine: fine)
+        guard let targets = explicitTargets() ?? DisplayManagerAccessor.shared.underPointer.map({ [$0] }) else { return }
+        adjustDisplays(targets, up: up, fine: fine)
     }
 
     /// Volume shortcuts (#23, #160) press the real volume keys, so macOS steps the selected output and the
@@ -524,7 +473,7 @@ final class BrightnessKeyService: @unchecked Sendable {
             NSEvent.otherEvent(
                 with: .systemDefined, location: .zero,
                 modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)),
-                timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
+                timestamp: 0, windowNumber: 0, context: nil, subtype: Self.nxSubtypeAuxControlButtons,
                 data1: (key << 16) | (state << 8), data2: -1
             )?.cgEvent?.post(tap: .cghidEventTap)
         }
@@ -541,51 +490,39 @@ final class BrightnessKeyService: @unchecked Sendable {
     private var inFlightCombined: InFlightCombined?
 
     /// Moves each display to its next stop through BrightnessService's fade and shows the HUD. `fine` is the
-    /// Option+Shift quarter step (a shortcut always moves a whole stop).
-    @MainActor
-    private func adjustDisplays(_ displays: [DisplayInfo], up: Bool, fine: Bool = false) {
-        let screens = NSScreen.screens
+    /// Option+Shift quarter step.
+    private func adjustDisplays(_ displays: [DisplayInfo], up: Bool, fine: Bool) {
         if displays.count > 1 {
-            switch adjustDisplaysCombined(displays, screens: screens, up: up, fine: fine) {
+            switch adjustDisplaysCombined(displays, up: up, fine: fine) {
             case .combined:
                 return
             case .stepAll:
                 break
             case .stepSubset(let indices):
-                stepDisplaysIndividually(indices.map { displays[$0] }, screens: screens, up: up, fine: fine)
+                stepDisplaysIndividually(indices.map { displays[$0] }, up: up, fine: fine)
                 return
             }
         }
         inFlightCombined = nil
-        stepDisplaysIndividually(displays, screens: screens, up: up, fine: fine)
+        stepDisplaysIndividually(displays, up: up, fine: fine)
     }
 
-    @MainActor
-    private func stepDisplaysIndividually(
-        _ displays: [DisplayInfo],
-        screens: [NSScreen],
-        up: Bool,
-        fine: Bool
-    ) {
+    private func stepDisplaysIndividually(_ displays: [DisplayInfo], up: Bool, fine: Bool) {
         for display in displays {
             // Step from the running fade's target, not the value it passes through, or a held key never passes the first stop.
             let from = BrightnessService.shared.inFlightTarget(for: display.displayID) ?? display.brightness
             let newBrightness = max(0.0, min(display.maxBrightness,
                                              BrightnessKeySteps.next(from: from, up: up, fine: fine)))
             BrightnessService.shared.setBrightnessSmooth(newBrightness, for: display)
-            if let screen = screens.first(where: { $0.displayIDIfKnown == display.displayID }) {
-                BrightnessHUDService.shared.show(brightness: newBrightness / display.maxBrightness * 100.0, on: screen)
-            }
+            BrightnessHUDService.shared.show(brightness: newBrightness / display.maxBrightness * 100.0, on: display.displayID)
         }
     }
 
     /// Steps several displays on the 0...100 combined scale of `CombinedBrightnessView`: luminance-matched when
     /// `matchBrightnessByLuminance` is on, the same percentage otherwise (#366). Returns `.stepAll` or
     /// `.stepSubset` when screens above Combined 100% (Extra Brightness) should step independently.
-    @MainActor
     private func adjustDisplaysCombined(
         _ displays: [DisplayInfo],
-        screens: [NSScreen],
         up: Bool,
         fine: Bool
     ) -> CombinedBrightnessMath.MultiDisplayKeyMode {
@@ -593,11 +530,7 @@ final class BrightnessKeyService: @unchecked Sendable {
         let matchByLuminance = SettingsService.shared.matchBrightnessByLuminance
         // In-flight targets, so a mid-fade handoff at the top of the scale does not bounce externals back.
         let states = displays.map {
-            service.combinedDisplayState(
-                for: $0,
-                matchByLuminance: matchByLuminance,
-                brightness: service.inFlightTarget(for: $0.displayID)
-            )
+            service.combinedDisplayState(for: $0, brightness: service.inFlightTarget(for: $0.displayID))
         }
         let refNits = CombinedBrightnessMath.referenceMaxNits(for: states, matchByLuminance: matchByLuminance)
         let ids = displays.map(\.displayID)
@@ -611,8 +544,6 @@ final class BrightnessKeyService: @unchecked Sendable {
         } else {
             from = CombinedBrightnessMath.groupControlValue(for: states, matchByLuminance: matchByLuminance)
         }
-        let levels = states.map(\.brightness)
-        let maxLevels = displays.map { max(100.0, $0.maxBrightness) }
         let builtinAdjustment = SettingsService.shared.combinedBuiltinBrightnessFactor
         let ceilings: [Double] = zip(displays, states).map { display, state in
             switch CombinedBrightnessMath.groupTarget(
@@ -639,8 +570,8 @@ final class BrightnessKeyService: @unchecked Sendable {
             }
         }
         let mode = CombinedBrightnessMath.multiDisplayKeyMode(
-            levels: levels,
-            maxLevels: maxLevels,
+            levels: states.map(\.brightness),
+            maxLevels: states.map(\.maxBrightness),
             combinedCeilings: ceilings,
             groupValue: from,
             up: up,
@@ -660,20 +591,12 @@ final class BrightnessKeyService: @unchecked Sendable {
 
         for display in displays {
             let displayID = display.displayID
-            let displayMax = max(100.0, display.maxBrightness)
-            let hudLevel = service.applyCombinedSmooth(
-                target,
-                to: display,
-                referenceMaxNits: refNits,
-                matchByLuminance: matchByLuminance
-            ) { settled in
-                guard #available(macOS 26.0, *),
-                      let liveScreen = NSScreen.screen(for: displayID) else { return }
-                BrightnessHUDService.shared.show(brightness: settled / displayMax * 100.0, on: liveScreen)
+            let displayMax = display.maxBrightness
+            let hudLevel = service.applyCombinedSmooth(target, to: display, referenceMaxNits: refNits) { settled in
+                guard #available(macOS 26.0, *) else { return }
+                BrightnessHUDService.shared.show(brightness: settled / displayMax * 100.0, on: displayID)
             }
-            if let screen = screens.first(where: { $0.displayIDIfKnown == displayID }) {
-                BrightnessHUDService.shared.show(brightness: hudLevel, on: screen)
-            }
+            BrightnessHUDService.shared.show(brightness: hudLevel, on: displayID)
         }
         return .combined
     }

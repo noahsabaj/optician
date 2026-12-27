@@ -83,9 +83,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Self.log.notice("Accessibility not trusted at launch, key tap not started; re-checking at 1 s and 3 s")
             for delay in [1.0, 3.0] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    if AXIsProcessTrusted() {
-                        BrightnessKeyService.shared.start()
-                    } else if delay == 3.0 {
+                    BrightnessKeyService.shared.startIfTrusted()
+                    if delay == 3.0, !AXIsProcessTrusted() {
                         Self.log.notice("Accessibility still not trusted after 3 s, brightness keys stay off until armed from the panel")
                     }
                 }
@@ -203,7 +202,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard isPanelShown, let p = panel, p.alphaValue > 0 else { return }
         if let last = BrightnessService.shared.lastManualAdjustDate,
            Date().timeIntervalSince(last) < 3 { return }
-        CoreBrightnessService.shared.refresh()
         let autoBrightnessOn = AutoBrightnessService.shared.isEnabled
         for display in visibleDisplays() {
             // Skip any display something else is actively driving (#12 follow-up).
@@ -314,9 +312,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 case .volume, .mute:
                     VolumeService.shared.setVolume(fraction * 100, for: display)
                 case .brightness, .eject:
-                    let target = fraction * display.maxBrightness
-                    display.brightness = target
-                    Task { await BrightnessService.shared.setBrightness(target, for: display) }
+                    BrightnessService.shared.setBrightness(fraction * display.maxBrightness, for: display)
                 }
             }
         }

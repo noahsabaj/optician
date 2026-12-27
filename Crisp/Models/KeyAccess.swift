@@ -11,8 +11,11 @@ enum KeyAccess: Equatable {
     case limited
     case full
 
+    /// macOS 27.3 or later.
+    static let isSplit = if #available(macOS 27.3, *) { true } else { false }
+
     /// - Parameters:
-    ///   - splitPermissions: macOS 27.3 or later.
+    ///   - splitPermissions: `isSplit`.
     ///   - postAccess: CGPreflightPostEventAccess(), true only with full control, but it keeps its
     ///     launch answer, so a later grant reads false.
     ///   - heardEvent: the tap has received an event since it was armed (a deaf tap never does).

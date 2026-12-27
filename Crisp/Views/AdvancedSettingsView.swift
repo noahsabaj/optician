@@ -177,10 +177,7 @@ struct AdvancedKeyboardTab: View {
     /// Turned on in this window: on macOS 27.3 the steps show under it.
     @State private var requesting = BrightnessKeyService.shared.asked
 
-    private var splitPermissions: Bool {
-        if #available(macOS 27.3, *) { return true }
-        return false
-    }
+    private let splitPermissions = KeyAccess.isSplit
 
     private var volumeDisplays: [DisplayInfo] {
         displayManager.displays.filter { !$0.isBuiltin && $0.volumeSupported }

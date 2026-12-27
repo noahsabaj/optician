@@ -13,13 +13,9 @@ final class HotkeyService {
 
     private enum Target {
         case preset(UUID)
-        case hidpiToggle
-        case builtinDisplayToggle
-        case brightness(up: Bool)
+        case action(ShortcutSettings.Action)
         /// A brightness key that BrightnessKeyRemap turned into F19 or F20.
         case brightnessKey(up: Bool, fine: Bool)
-        case volume(up: Bool)
-        case muteVolume
     }
 
     private typealias RepeatAction = @MainActor @Sendable () -> Void
@@ -62,27 +58,9 @@ final class HotkeyService {
         for preset in PresetService.shared.presets {
             if let shortcut = preset.shortcut { register(shortcut, for: .preset(preset.id)) }
         }
-        if let shortcut = SettingsService.shared.shortcut(for: .hidpi) {
-            register(shortcut, for: .hidpiToggle)
-        }
-        if PhysicalDisplayToggleService.shared.canToggleBuiltin,
-           let shortcut = SettingsService.shared.shortcut(for: .builtinDisplay) {
-            register(shortcut, for: .builtinDisplayToggle)
-        }
-        if let shortcut = SettingsService.shared.shortcut(for: .brightnessUp) {
-            register(shortcut, for: .brightness(up: true))
-        }
-        if let shortcut = SettingsService.shared.shortcut(for: .brightnessDown) {
-            register(shortcut, for: .brightness(up: false))
-        }
-        if let shortcut = SettingsService.shared.shortcut(for: .volumeUp) {
-            register(shortcut, for: .volume(up: true))
-        }
-        if let shortcut = SettingsService.shared.shortcut(for: .volumeDown) {
-            register(shortcut, for: .volume(up: false))
-        }
-        if let shortcut = SettingsService.shared.shortcut(for: .mute) {
-            register(shortcut, for: .muteVolume)
+        let canToggleBuiltin = PhysicalDisplayToggleService.shared.canToggleBuiltin
+        for action in ShortcutSettings.Action.allCases where action != .builtinDisplay || canToggleBuiltin {
+            if let shortcut = SettingsService.shared.shortcut(for: action) { register(shortcut, for: .action(action)) }
         }
         if BrightnessKeyRemap.shared.isOn {
             for (key, up) in [(kVK_F19, false), (kVK_F20, true)] {
@@ -147,43 +125,42 @@ final class HotkeyService {
         Self.log.info("hotkey press: id \(id), known=\(self.registrations[id] != nil)")
         switch registrations[id]?.target {
         case .preset(let presetID):
-            guard let preset = PresetService.shared.presets.first(where: { $0.id == presetID }),
-                  !PresetService.shared.isApplying
-            else { return }
+            guard let preset = PresetService.shared.presets.first(where: { $0.id == presetID }) else { return }
             Task { await PresetService.shared.applyPreset(preset) }
-        case .hidpiToggle:
-            toggleHiDPIUnderCursor()
-        case .builtinDisplayToggle:
-            toggleBuiltinDisplay()
-        case .brightness(let up):
-            BrightnessKeyService.shared.adjustFromShortcut(up: up)
-            startRepeat { BrightnessKeyService.shared.adjustFromShortcut(up: up) }
+        case .action(let action):
+            run(action)
         case .brightnessKey(let up, let fine):
             BrightnessKeyRemap.shared.heard()
-            BrightnessKeyService.shared.adjustFromShortcut(up: up, fine: fine)
-            startRepeat { BrightnessKeyService.shared.adjustFromShortcut(up: up, fine: fine) }
-        case .volume(let up):
-            BrightnessKeyService.shared.adjustVolumeFromShortcut(up: up)
-            startRepeat { BrightnessKeyService.shared.adjustVolumeFromShortcut(up: up) }
-        case .muteVolume:
-            BrightnessKeyService.shared.toggleVolumeMuteFromShortcut()
+            repeatWhileHeld { BrightnessKeyService.shared.adjustFromShortcut(up: up, fine: fine) }
         case nil:
             break
         }
     }
 
-    /// Only brightness and volume shortcuts repeat; a preset shortcut released while one is held must not
-    /// cut it short.
+    private func run(_ action: ShortcutSettings.Action) {
+        switch action {
+        case .hidpi: toggleHiDPIUnderCursor()
+        case .builtinDisplay: toggleBuiltinDisplay()
+        case .brightnessUp: repeatWhileHeld { BrightnessKeyService.shared.adjustFromShortcut(up: true) }
+        case .brightnessDown: repeatWhileHeld { BrightnessKeyService.shared.adjustFromShortcut(up: false) }
+        case .volumeUp: repeatWhileHeld { BrightnessKeyService.shared.adjustVolumeFromShortcut(up: true) }
+        case .volumeDown: repeatWhileHeld { BrightnessKeyService.shared.adjustVolumeFromShortcut(up: false) }
+        case .mute: BrightnessKeyService.shared.toggleVolumeMuteFromShortcut()
+        }
+    }
+
+    /// Only what repeats: a preset shortcut released while a brightness one is held must not cut it short.
     private func releaseHeld(id: UInt32) {
         switch registrations[id]?.target {
-        case .brightness, .brightnessKey, .volume: stopRepeat()
+        case .brightnessKey, .action(.brightnessUp), .action(.brightnessDown), .action(.volumeUp), .action(.volumeDown): stopRepeat()
         default: break
         }
     }
 
-    /// Steps while the shortcut is held, after the system's repeat delay and at its rate, like a held
-    /// brightness key.
-    private func startRepeat(_ action: @escaping RepeatAction) {
+    /// Steps at once and then while the shortcut is held, after the system's repeat delay and at its rate, like a
+    /// held brightness key.
+    private func repeatWhileHeld(_ action: @escaping RepeatAction) {
+        action()
         stopRepeat()
         let deadline = Date().addingTimeInterval(Self.repeatCeiling)
         let timer = Timer(fire: Date().addingTimeInterval(NSEvent.keyRepeatDelay),
@@ -223,10 +200,7 @@ final class HotkeyService {
     /// Flips the display under the pointer between the HiDPI and 1x variant of its current size, like the
     /// twin row in the Resolution list.
     func toggleHiDPIUnderCursor() {
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
-              let displayID = screen.displayIDIfKnown,
-              let display = DisplayManagerAccessor.shared.displays.first(where: { $0.displayID == displayID }),
+        guard let display = DisplayManagerAccessor.shared.underPointer,
               let current = display.currentDisplayMode,
               let target = Self.hiDPITwin(of: current, in: display.availableModes)
         else {
@@ -236,17 +210,16 @@ final class HotkeyService {
             NSSound.beep()
             return
         }
+        let displayID = display.displayID
         Self.log.info("hidpi toggle: switching display \(displayID) to \(target.width)x\(target.height) hidpi=\(target.isHiDPI)")
         Task { @MainActor in
-            guard await ResolutionService.shared.setDisplayMode(target, for: displayID),
-                  let screen = NSScreen.screen(for: displayID)
-            else { return }
+            guard await ResolutionService.shared.setDisplayMode(target, for: displayID) else { return }
             // Says which mode the shortcut landed on (#369); only after the switch,
             // so the banner sits on the screen's new edge.
             BrightnessHUDService.shared.show(
                 title: target.isHiDPI ? String(localized: "HiDPI On") : String(localized: "HiDPI Off"),
                 detail: target.resolutionString,
-                on: screen)
+                on: displayID)
         }
     }
 

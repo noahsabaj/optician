@@ -13,11 +13,11 @@ final class DitherService {
     private static let log = Logger("display")
 
     private static let offKey = "crisp.ditherOffUUIDs"
-    private static let property = "enableDither" as CFString
+    private static let property = "enableDither"
 
     private var offUUIDs: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: Self.offKey) ?? []) }
-        set { UserDefaults.standard.set(Array(newValue).sorted(), forKey: Self.offKey) }
+        get { UserDefaults.standard.savedSet(Self.offKey) }
+        set { UserDefaults.standard.save(newValue, forKey: Self.offKey) }
     }
 
     /// The user's choice, or nil when the display has no dithering entry (Intel, DisplayLink).
@@ -48,52 +48,38 @@ final class DitherService {
     private func write(_ on: Bool, displayID: CGDirectDisplayID) {
         guard let entry = entry(for: displayID) else { return }
         defer { IOObjectRelease(entry) }
-        let current = IORegistryEntryCreateCFProperty(entry, Self.property, kCFAllocatorDefault, 0)?
-            .takeRetainedValue() as? Bool
-        guard current != on else { return }
-        let result = IORegistryEntrySetCFProperty(entry, Self.property, on ? kCFBooleanTrue : kCFBooleanFalse)
+        guard IORegistry.property(Self.property, of: entry) != on else { return }
+        let result = IORegistryEntrySetCFProperty(entry, Self.property as CFString, on ? kCFBooleanTrue : kCFBooleanFalse)
         Self.log.notice("display \(displayID, privacy: .public): GPU dithering \(on ? "on" : "off", privacy: .public), result \(result, privacy: .public)")
     }
 
     /// The display's framebuffer entry, retained (the caller releases it). Externals pair
     /// the way DDC channels do (DDCServiceMatcher); the built-in is the entry not marked external.
     private func entry(for displayID: CGDirectDisplayID) -> io_service_t? {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebufferAP"),
-                                           &iterator) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iterator) }
         var builtin: io_service_t?
         var externals: [(entry: io_service_t, identity: DDCServiceMatcher.Identity)] = []
-        while case let entry = IOIteratorNext(iterator), entry != 0 {
-            let attributes = IORegistryEntryCreateCFProperty(entry, "DisplayAttributes" as CFString,
-                                                             kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? [String: Any]
-            let external = IORegistryEntryCreateCFProperty(entry, "external" as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? Bool == true
+        IORegistry.forEach(ofClass: "IOMobileFramebufferAP") { entry in
             // Only entries with a display on them: an unused output could take a display by order.
-            if external, let product = attributes?["ProductAttributes"] as? [String: Any],
-               let identity = DDCService.displayIdentity(from: product) {
-                externals.append((entry, identity))
-            } else if !external, attributes != nil, builtin == nil {
+            guard let attributes: [String: Any] = IORegistry.property("DisplayAttributes", of: entry) else { return }
+            if IORegistry.property("external", of: entry) != true {
+                guard builtin == nil else { return }
                 builtin = entry
+            } else if let product = attributes["ProductAttributes"] as? [String: Any],
+                      let identity = DDCService.displayIdentity(from: product) {
+                externals.append((entry, identity))
             } else {
-                IOObjectRelease(entry)
+                return
             }
+            IOObjectRetain(entry)
         }
-        var found: io_service_t?
-        if CGDisplayIsBuiltin(displayID) != 0 {
-            found = builtin
-        } else {
-            if let builtin { IOObjectRelease(builtin) }
-            let displays = DisplayManagerAccessor.shared.displays.filter { !$0.isBuiltin }.map {
-                (id: $0.displayID, identity: DDCServiceMatcher.Identity(
-                    vendor: CGDisplayVendorNumber($0.displayID), product: CGDisplayModelNumber($0.displayID),
-                    serial: CGDisplaySerialNumber($0.displayID)))
-            }
+        var found = builtin
+        if !CGHelpers.isBuiltin(displayID) {
+            let displays = DisplayManagerAccessor.shared.displays.filter { !$0.isBuiltin }
+                .map { (id: $0.displayID, identity: DDCServiceMatcher.Identity(displayID: $0.displayID)) }
             let match = DDCServiceMatcher.match(services: externals.map(\.identity), displays: displays)
-            if let index = match.byDisplayID[displayID], !match.ambiguous { found = externals[index].entry }
+            found = match.ambiguous ? nil : match.byDisplayID[displayID].map { externals[$0].entry }
         }
-        for item in externals where item.entry != found { IOObjectRelease(item.entry) }
+        for entry in externals.map(\.entry) + [builtin].compactMap({ $0 }) where entry != found { IOObjectRelease(entry) }
         return found
     }
 }

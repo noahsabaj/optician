@@ -18,12 +18,8 @@ struct GammaAdjustment: Codable, Equatable {
     var isInverted: Bool = false
     var isPaused: Bool = false
 
-    var isNeutral: Bool {
-        contrast == 0 && gammaVal == 0 && gain == 0 && colorTemperature == 0 &&
-        rGamma == 0 && gGamma == 0 && bGamma == 0 &&
-        rGain == 0 && gGain == 0 && bGain == 0 && !isInverted &&
-        quantizationLevels == 256
-    }
+    /// Changes nothing, paused or not.
+    var isNeutral: Bool { self == GammaAdjustment(isPaused: isPaused) }
 
     /// The step `fraction` (0...1) of the way to `target`, for a fade. Invert and pause can't
     /// blend, so they take the target's value at the end.
@@ -43,6 +39,22 @@ struct GammaAdjustment: Codable, Equatable {
         step.bGain = mix(bGain, target.bGain)
         step.quantizationLevels = Int(mix(Double(quantizationLevels), Double(target.quantizationLevels)).rounded())
         return step
+    }
+}
+
+/// The form on disk: a property list dictionary with the property names as keys, so a rename loses what is saved.
+extension GammaAdjustment {
+    var saved: [String: Any]? {
+        (try? PropertyListEncoder().encode(self))
+            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+    }
+
+    /// Over the neutral values: a property that an older version did not save reads as neutral.
+    init?(saved: [String: Any]) {
+        let all = (GammaAdjustment().saved ?? [:]).merging(saved) { $1 }
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: all, format: .binary, options: 0),
+              let adjustment = try? PropertyListDecoder().decode(Self.self, from: data) else { return nil }
+        self = adjustment
     }
 }
 

@@ -4,84 +4,77 @@ import Foundation
 /// `CombinedBrightnessView` and multi-display `BrightnessKeyService`.
 extension BrightnessService {
     @MainActor
-    func combinedDisplayState(
-        for display: DisplayInfo,
-        matchByLuminance: Bool,
-        brightness: Double? = nil
-    ) -> CombinedBrightnessMath.DisplayState {
-        let usesGamma = matchByLuminance && brightnessControlRow(for: display).shown == .software
-        return CombinedBrightnessMath.DisplayState(
+    func combinedDisplayState(for display: DisplayInfo, brightness: Double? = nil) -> CombinedBrightnessMath.DisplayState {
+        CombinedBrightnessMath.DisplayState(
             isBuiltin: display.isBuiltin,
             brightness: brightness ?? display.brightness,
             maxBrightness: display.maxBrightness,
             nominalMaxNits: display.nominalMaxNits,
-            usesGammaCurve: usesGamma
+            usesGammaCurve: SettingsService.shared.matchBrightnessByLuminance
+                && brightnessControlRow(for: display).shown == .software
         )
     }
 
     @MainActor
-    func combinedControlValue(
-        for displays: [DisplayInfo],
-        matchByLuminance: Bool = SettingsService.shared.matchBrightnessByLuminance
-    ) -> Double {
-        let states = displays.map { combinedDisplayState(for: $0, matchByLuminance: matchByLuminance) }
-        return CombinedBrightnessMath.groupControlValue(for: states, matchByLuminance: matchByLuminance)
+    func combinedControlValue(for displays: [DisplayInfo]) -> Double {
+        CombinedBrightnessMath.groupControlValue(
+            for: displays.map { combinedDisplayState(for: $0) },
+            matchByLuminance: SettingsService.shared.matchBrightnessByLuminance
+        )
     }
 
+    /// The scale the displays share. Take it once per change: it needs only their nits, so no route is looked up.
+    @MainActor
+    func combinedReferenceNits(for displays: [DisplayInfo]) -> Double? {
+        CombinedBrightnessMath.referenceMaxNits(
+            for: displays.map {
+                .init(isBuiltin: $0.isBuiltin, brightness: 0, maxBrightness: 100, nominalMaxNits: $0.nominalMaxNits, usesGammaCurve: false)
+            },
+            matchByLuminance: SettingsService.shared.matchBrightnessByLuminance
+        )
+    }
+
+    @MainActor
+    private func combinedTarget(
+        _ combined: Double, for display: DisplayInfo, referenceMaxNits: Double?
+    ) -> CombinedBrightnessMath.DisplayTarget {
+        let settings = SettingsService.shared
+        return CombinedBrightnessMath.groupTarget(
+            combined: combined,
+            for: combinedDisplayState(for: display),
+            referenceMaxNits: referenceMaxNits,
+            matchByLuminance: settings.matchBrightnessByLuminance,
+            builtinAdjustment: settings.combinedBuiltinBrightnessFactor,
+            supportsBuiltinLinear: Self.supportsLinearBrightness
+        )
+    }
+
+    /// Returns the level for the HUD.
     @MainActor
     @discardableResult
     func applyCombinedSmooth(
         _ combined: Double,
         to display: DisplayInfo,
         referenceMaxNits: Double?,
-        matchByLuminance: Bool = SettingsService.shared.matchBrightnessByLuminance,
-        builtinAdjustment: Double = SettingsService.shared.combinedBuiltinBrightnessFactor,
         onBuiltinSettled: (@MainActor @Sendable (Double) -> Void)? = nil
     ) -> Double {
-        let state = combinedDisplayState(for: display, matchByLuminance: matchByLuminance)
-        let target = CombinedBrightnessMath.groupTarget(
-            combined: combined,
-            for: state,
-            referenceMaxNits: referenceMaxNits,
-            matchByLuminance: matchByLuminance,
-            builtinAdjustment: builtinAdjustment,
-            supportsBuiltinLinear: Self.supportsLinearBrightness
-        )
-        let displayMax = max(100.0, display.maxBrightness)
-        switch target {
+        switch combinedTarget(combined, for: display, referenceMaxNits: referenceMaxNits) {
         case .builtinLinear(let linear):
             setBuiltinLinearBrightnessSmooth(linear, for: display, onSettled: onBuiltinSettled)
-            let estimatedUser = CombinedBrightnessMath.estimatedBuiltinPercent(forLinear: linear)
-            return estimatedUser / displayMax * 100.0
+            return CombinedBrightnessMath.estimatedBuiltinPercent(forLinear: linear) / display.maxBrightness * 100.0
         case .brightness(let value):
             setBrightnessSmooth(value, for: display)
-            return value / displayMax * 100.0
+            return value / display.maxBrightness * 100.0
         }
     }
 
     @MainActor
-    func applyCombinedImmediate(
-        _ combined: Double,
-        to display: DisplayInfo,
-        referenceMaxNits: Double?,
-        matchByLuminance: Bool = SettingsService.shared.matchBrightnessByLuminance,
-        builtinAdjustment: Double = SettingsService.shared.combinedBuiltinBrightnessFactor
-    ) async {
-        let state = combinedDisplayState(for: display, matchByLuminance: matchByLuminance)
-        let target = CombinedBrightnessMath.groupTarget(
-            combined: combined,
-            for: state,
-            referenceMaxNits: referenceMaxNits,
-            matchByLuminance: matchByLuminance,
-            builtinAdjustment: builtinAdjustment,
-            supportsBuiltinLinear: Self.supportsLinearBrightness
-        )
-        switch target {
+    func applyCombinedImmediate(_ combined: Double, to display: DisplayInfo, referenceMaxNits: Double?) async {
+        switch combinedTarget(combined, for: display, referenceMaxNits: referenceMaxNits) {
         case .builtinLinear(let linear):
             await setBuiltinLinearBrightness(linear, for: display)
         case .brightness(let value):
-            display.brightness = value
-            await setBrightness(value, for: display)
+            setBrightness(value, for: display)
         }
     }
 }

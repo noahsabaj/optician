@@ -45,6 +45,14 @@ final class CombinedBrightnessMathTests: XCTestCase {
                        1.0 / 3.0, accuracy: 0.001)
     }
 
+    /// A factor from disk stays in the range of its slider, and reads as an equal match when it is no number.
+    func testFineTuningIsClampedToItsRange() {
+        XCTAssertEqual(CombinedBrightnessMath.validAdjustment(0.75), 0.75)
+        XCTAssertEqual(CombinedBrightnessMath.validAdjustment(0), 0.1)
+        XCTAssertEqual(CombinedBrightnessMath.validAdjustment(9), 1.5)
+        XCTAssertEqual(CombinedBrightnessMath.validAdjustment(.nan), 1)
+    }
+
     func testBuiltinFineTuningScalesAbsoluteTarget() {
         XCTAssertEqual(Math.builtinLinearTarget(combined: 50, referenceMaxNits: 400, builtinMaxNits: 600, adjustment: 0.75),
                        0.25, accuracy: 0.001)

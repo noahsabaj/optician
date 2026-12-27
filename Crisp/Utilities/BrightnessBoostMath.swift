@@ -2,15 +2,16 @@ import Foundation
 
 /// Mapping logic for Extra Brightness (EDR upscaling).
 enum BrightnessBoostMath {
+    /// Headroom up to this is noise, not HDR.
     static let hdrReadyThreshold = 1.05
     /// Used instead of the target factor while not HDR-ready: content slightly above 1.0
     /// prompts macOS to ramp EDR headroom.
     static let pendingHDRBrightnessFactor = 1.12
 
-    /// UI slider ceiling from potential EDR headroom. Headroom at or below 1.05 is noise; capped at
-    /// 200% so the exponential mapping spends the boost region evenly (docs/brightness-notes.md).
+    /// UI slider ceiling from potential EDR headroom. Capped at 200% so the exponential mapping spends
+    /// the boost region evenly (docs/brightness-notes.md).
     static func sliderMax(potentialHeadroom: Double) -> Double {
-        guard potentialHeadroom > 1.05 else { return 100 }
+        guard potentialHeadroom > hdrReadyThreshold else { return 100 }
         return (100 * min(potentialHeadroom, 2.0)).rounded()
     }
 

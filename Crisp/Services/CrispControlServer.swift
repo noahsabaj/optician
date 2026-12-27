@@ -135,10 +135,10 @@ final class CrispControlServer {
             request,
             displays: displays + held,
             hdrState: { id in
-                managedDisplays.withID(id).flatMap { boostService.hdrState(for: $0, expectedUUID: $0.displayUUID) }
+                managedDisplays.withID(id).flatMap { boostService.hdrState(for: $0) }
                     .map { CrispControlHDRState(displayID: id, enabled: $0) }
             },
-            hdrMutationUUID: { id in managedDisplays.withID(id).flatMap { boostService.uniqueDisplayUUID(for: $0) } },
+            hdrMutationUUID: { id in managedDisplays.withID(id).flatMap { CGHelpers.uuidString(for: $0.displayID) } },
             brightnessBoostState: { id in
                 managedDisplays.withID(id).map {
                     CrispControlBrightnessBoostState(
@@ -168,7 +168,7 @@ final class CrispControlServer {
             if change.brightness > 100, let maximum = displays.first(where: { $0.id == change.displayID })?.maxBrightness {
                 boostService.settleMaximumBrightness(maximum, for: display)
             }
-            await BrightnessService.shared.setBrightness(change.brightness, for: display)
+            BrightnessService.shared.setBrightness(change.brightness, for: display)
         }
         if let change = result.brightnessBoostChange {
             let display = try online(change.displayID)
@@ -401,11 +401,11 @@ final class CrispControlServer {
         /// The display while it is still the one that was asked for: an id can go to another one.
         func target() -> DisplayInfo? {
             displayManager.displays.withID(change.displayID).flatMap { display in
-                service.uniqueDisplayUUID(for: display)?.caseInsensitiveCompare(change.displayUUID) == .orderedSame ? display : nil
+                BrightnessBoostService.isDisplay(change.displayUUID, display.displayID) ? display : nil
             }
         }
         func isOn(_ display: DisplayInfo?) -> Bool? {
-            display.flatMap { service.hdrState(for: $0, expectedUUID: change.displayUUID) }
+            display.flatMap { service.hdrState(for: $0) }
         }
         var accepted = false
         var liveEnabled: Bool?

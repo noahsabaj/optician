@@ -5,13 +5,10 @@ import CoreGraphics
 import AppKit
 import os.log
 
-@_silgen_name("CGDisplayIOServicePort")
-private func CGDisplayIOServicePort(_ display: CGDirectDisplayID) -> io_service_t
-
 // DisplayServices private framework, via dlsym: built-in brightness on Apple Silicon (no IODisplayConnect).
 private let _DSSetBrightness = privateSymbol(PrivateFramework.displayServices, "DisplayServicesSetBrightness",
     as: (@convention(c) (CGDirectDisplayID, Float) -> Int32).self)
-let displayServicesGetBrightness = privateSymbol(PrivateFramework.displayServices, "DisplayServicesGetBrightness",
+private let _DSGetBrightness = privateSymbol(PrivateFramework.displayServices, "DisplayServicesGetBrightness",
     as: (@convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32).self)
 private let _DSSetLinearBrightness = privateSymbol(PrivateFramework.displayServices, "DisplayServicesSetLinearBrightness",
     as: (@convention(c) (CGDirectDisplayID, Float) -> Int32).self)
@@ -19,6 +16,13 @@ private let _DSGetLinearBrightness = privateSymbol(PrivateFramework.displayServi
     as: (@convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32).self)
 private let _DSCanChangeBrightness = privateSymbol(PrivateFramework.displayServices, "DisplayServicesCanChangeBrightness",
     as: (@convention(c) (CGDirectDisplayID) -> Bool).self)
+
+/// Percent, nil when the display does not answer. 0 is an answer: a really dark panel (#288).
+func displayServicesBrightness(_ displayID: CGDirectDisplayID) -> Double? {
+    var value: Float = 0
+    guard _DSGetBrightness?(displayID, &value) == 0 else { return nil }
+    return Double(value) * 100.0
+}
 
 // DisplayServices change notifications keep the UI live: register(did, passthrough, callback) plus a
 // 5-arg callback. The callback gets no value: read it back with DisplayServicesGetBrightness.
@@ -42,30 +46,18 @@ private func _crispNativeBrightnessChanged(
     _ sender: UnsafeRawPointer?,
     _ info: UnsafeRawPointer?
 ) {
-    guard let get = displayServicesGetBrightness else { return }
-    var v: Float = 0
-    guard get(did, &v) == 0 else { return }
-    let value = Double(v) * 100.0
+    guard let value = displayServicesBrightness(did) else { return }
     Task { @MainActor in
-        guard let display = DisplayManagerAccessor.shared.displays.first(where: { $0.displayID == did })
-        else { return }
+        guard let display = DisplayManagerAccessor.shared.displays.withID(did) else { return }
         guard display.brightness <= 100.0 else { return }
         // Skip sub-0.5% jitter to avoid redundant @Published churn.
         guard abs(display.brightness - value) >= 0.5 else { return }
         display.brightness = value
-        // Drives auto-brightness off this live change, so externals follow the built-in at once (#12).
-        guard display.isBuiltin else { return }
-        NotificationCenter.default.post(name: .crispBuiltinBrightnessDidChange, object: nil)
+        // Drives auto-brightness off this live change, so externals follow the built-in at once (#12). Not while it
+        // is mirrored or asleep, as in readBuiltinBrightness.
+        guard display.isBuiltin, CGDisplayIsActive(did) == 1 else { return }
+        AutoBrightnessService.shared.builtinChanged(to: value / 100.0)
     }
-}
-
-extension Notification.Name {
-    /// Posted when the built-in display's brightness changes (keys, ambient auto-brightness).
-    static let crispBuiltinBrightnessDidChange = Notification.Name("crisp.builtinBrightnessDidChange")
-    /// Posted for a manual change to an EXTERNAL display. userInfo: "displayID", "value" (0-100).
-    static let crispExternalManualAdjust = Notification.Name("crisp.externalManualAdjust")
-    /// Posted for a manual change to the BUILT-IN from Crisp, apart from the ambient signal auto-brightness follows.
-    static let crispBuiltinManualAdjust = Notification.Name("crisp.builtinManualAdjust")
 }
 
 // MARK: - BrightnessService
@@ -83,13 +75,6 @@ final class BrightnessService: @unchecked Sendable {
     /// One animator per display. Accessed only on the main thread.
     private var animators: [CGDirectDisplayID: BrightnessAnimator] = [:]
 
-    private func animator(for displayID: CGDirectDisplayID) -> BrightnessAnimator {
-        if let existing = animators[displayID] { return existing }
-        let a = BrightnessAnimator()
-        animators[displayID] = a
-        return a
-    }
-
     /// Cancel any running brightness animation for a display.
     /// Call this before starting an instant (non-animated) change.
     @MainActor
@@ -105,8 +90,7 @@ final class BrightnessService: @unchecked Sendable {
     // MARK: - Manual Adjust Cooldown
 
     /// The panel's external poll skips for a few seconds after this, so it does not fight a live drag.
-    private(set) var lastManualAdjustDate: Date? = nil
-    private let manualAdjustLock = NSLock()
+    @MainActor private(set) var lastManualAdjustDate: Date?
 
     // MARK: - Software Brightness Factors
 
@@ -213,10 +197,7 @@ final class BrightnessService: @unchecked Sendable {
                 // macOS already moved the backlight: glide the displayed value, no hardware write. Sub-0.5%
                 // moves are imperceptible, so those are just set.
                 if animated, abs(b - display.brightness) >= 0.5 {
-                    animator(for: displayID).animate(
-                        from: display.brightness, to: b,
-                        steps: max(8, Int(1.0 / 0.008)), duration: 1.0
-                    ) { [weak display] value, _ in
+                    animators.animator(for: displayID).animate(from: display.brightness, to: b, duration: 1.0) { [weak display] value, _ in
                         display?.brightness = value
                     }
                 } else {
@@ -296,63 +277,41 @@ final class BrightnessService: @unchecked Sendable {
     }
 
     @MainActor
-    func setBrightness(_ brightness: Double, for display: DisplayInfo, isAutoAdjust: Bool = false) async {
-        let clamped = max(0.0, min(display.maxBrightness, brightness))
-        // Hardware sees 0...100 only; above that is the EDR overlay's.
-        let hardware = min(clamped, 100.0)
-        let isBuiltin = display.isBuiltin
+    func setBrightness(_ brightness: Double, for display: DisplayInfo) {
+        // A direct write wins over any in-flight glide, which would keep writing stale values against a drag.
+        cancelAnimation(for: display.displayID)
+        let level = max(0.0, min(display.maxBrightness, brightness))
+        noteManualBrightnessChange(display, value: level)
+        write(level, for: display)
+    }
+
+    /// One level to macOS, the gamma table or DDC. The route is read per level: when DDC fails in the middle of a
+    /// fade, its other steps go to software at once.
+    @MainActor
+    private func write(_ level: Double, for display: DisplayInfo) {
         let displayID = display.displayID
-
-        // A direct manual write wins over any in-flight glide, which would keep writing stale values against a drag.
-        if !isAutoAdjust {
-            cancelAnimation(for: displayID)
-        }
-
-        // Record manual adjust time so auto-brightness can honour the cooldown period.
-        if !isAutoAdjust {
-            manualAdjustLock.withLock {
-                lastManualAdjustDate = Date()
-            }
-            PresetService.shared.noteManualChange()
-            noteManualBrightnessChange(displayID: displayID, isBuiltin: isBuiltin, value: clamped)
-        }
-
+        display.brightness = level
         if display.hasNativeBrightness {
-            let value = Float(hardware / 100.0)
-            display.brightness = clamped
-            queue.async { [weak self] in
-                self?.setNativeBrightness(value, for: displayID)
-            }
+            // macOS takes 0...100 only; above that is the EDR overlay's.
+            let value = Float(min(level, 100.0) / 100.0)
+            queue.async { self.setNativeBrightness(value, for: displayID) }
+        } else if level > 100 {
+            // The transfer table belongs to the boost sync up here (BrightnessBoostService.syncOverlay).
+            holdNativeAtFullUnderBoost(for: displayID)
+        } else if isDDCAvailable(for: displayID) == false {
+            applyLatestSoftwareBrightness(level, for: displayID)
         } else {
-            display.brightness = clamped
-            // Above 100 the transfer table belongs to the boost sync (BrightnessBoostService.syncOverlay).
-            if clamped <= 100 {
-                let currentStatus: Bool? = ddcAvailableLock.withLock { ddcAvailable[displayID] }
-
-                if currentStatus == false {
-                    applyLatestSoftwareBrightness(hardware, for: displayID)
-                } else {
-                    writeDDCBrightnessCoalesced(percent: hardware, for: displayID)
-                }
-            } else {
-                holdNativeAtFullUnderBoost(for: displayID)
-            }
+            writeDDCBrightnessCoalesced(percent: level, for: displayID)
         }
         BrightnessBoostService.shared.syncOverlay(for: display)
     }
 
-    /// Broadcasts a manual change so auto-brightness can react: an external change re-pins that display's
-    /// offset; a built-in change re-pins all offsets (externals hold).
-    private func noteManualBrightnessChange(displayID: CGDirectDisplayID, isBuiltin: Bool, value: Double) {
-        if isBuiltin {
-            NotificationCenter.default.post(name: .crispBuiltinManualAdjust, object: nil)
-        } else {
-            NotificationCenter.default.post(
-                name: .crispExternalManualAdjust,
-                object: nil,
-                userInfo: ["displayID": displayID, "value": value]
-            )
-        }
+    /// Before the write of every change made in Crisp: auto-brightness must have the new offset first.
+    @MainActor
+    private func noteManualBrightnessChange(_ display: DisplayInfo, value: Double) {
+        lastManualAdjustDate = Date()
+        PresetService.shared.noteManualChange()
+        AutoBrightnessService.shared.noteManualChange(of: display, to: value)
     }
 
     /// Sets the built-in in linear luminance, then reads back the native slider value. A no-op without
@@ -363,18 +322,11 @@ final class BrightnessService: @unchecked Sendable {
         let displayID = display.displayID
         let target = min(1.0, max(0.0, linearBrightness))
         cancelAnimation(for: displayID)
-        manualAdjustLock.withLock { lastManualAdjustDate = Date() }
-        PresetService.shared.noteManualChange()
-        noteManualBrightnessChange(displayID: displayID, isBuiltin: true, value: display.brightness)
+        noteManualBrightnessChange(display, value: display.brightness)
 
         let userBrightness: Double? = await withCheckedContinuation { continuation in
             queue.async {
-                guard set(displayID, Float(target)) == 0, let get = displayServicesGetBrightness else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                var user: Float = 0
-                continuation.resume(returning: get(displayID, &user) == 0 ? Double(user) * 100.0 : nil)
+                continuation.resume(returning: set(displayID, Float(target)) == 0 ? displayServicesBrightness(displayID) : nil)
             }
         }
         if let userBrightness { display.brightness = userBrightness }
@@ -393,11 +345,9 @@ final class BrightnessService: @unchecked Sendable {
         let displayID = display.displayID
         let target = min(1.0, max(0.0, linearBrightness))
         let from = self.linearBrightness(for: displayID) ?? target
-        manualAdjustLock.withLock { lastManualAdjustDate = Date() }
-        PresetService.shared.noteManualChange()
-        noteManualBrightnessChange(displayID: displayID, isBuiltin: true, value: display.brightness)
+        noteManualBrightnessChange(display, value: display.brightness)
 
-        let anim = animator(for: displayID)
+        let anim = animators.animator(for: displayID)
         let estimatedTarget = CombinedBrightnessMath.estimatedBuiltinPercent(forLinear: target)
         let steppingUp = target >= from
         // Keep pendingTarget in 0...100 percent, not 0...1 linear: a handoff to per-display keys must step from
@@ -409,17 +359,14 @@ final class BrightnessService: @unchecked Sendable {
             from: from,
             to: target,
             reportedTarget: initialReported,
-            steps: max(8, Int(duration / 0.016)),
-            duration: duration
+            duration: duration,
+            interval: 0.016
         ) { [weak self, weak display, weak anim] value, isLast in
             guard let anim else { return }
             let animGen = anim.currentGeneration
             // DisplayServices calls are IPC: off main, publish the read-back on main.
             self?.queue.async {
-                guard set(displayID, Float(value)) == 0, let get = displayServicesGetBrightness else { return }
-                var user: Float = 0
-                guard get(displayID, &user) == 0 else { return }
-                let brightness = Double(user) * 100.0
+                guard set(displayID, Float(value)) == 0, let brightness = displayServicesBrightness(displayID) else { return }
                 DispatchQueue.main.async {
                     guard let display, anim.currentGeneration == animGen else { return }
                     display.brightness = brightness
@@ -463,6 +410,7 @@ final class BrightnessService: @unchecked Sendable {
     /// HDR externals whose brightness macOS sets itself (#380): Crisp writes that, not the gamma dim. Same lock.
     private var hdrNativeDisplays: Set<CGDirectDisplayID> = []
 
+    /// On the queue: the table write is a synchronous WindowServer call, which on main would stall a glide.
     private func applyLatestSoftwareBrightness(_ percent: Double, for displayID: CGDirectDisplayID) {
         let token = ddcPumpLock.withLock {
             ddcOperationGeneration.nextRequest(for: displayID)
@@ -671,8 +619,8 @@ final class BrightnessService: @unchecked Sendable {
 
     // MARK: - Smooth Brightness Transitions
 
-    /// Animates to `targetBrightness`. DDC writes go through the coalescing pump; gamma and IOKit writes take
-    /// every step. Cancels any earlier animation for the display.
+    /// Animates to `targetBrightness`. DDC writes go through the coalescing pump, which drops the steps that outpace
+    /// the I2C bus; gamma and macOS take every step. Cancels any earlier animation for the display.
     @MainActor
     func setBrightnessSmooth(
         _ targetBrightness: Double,
@@ -680,67 +628,15 @@ final class BrightnessService: @unchecked Sendable {
         isAutoAdjust: Bool = false,
         duration: TimeInterval = 0.20
     ) {
-        let clamped = max(0.0, min(display.maxBrightness, targetBrightness))
-        let displayID = display.displayID
-        let fromBrightness = display.brightness
+        let target = max(0.0, min(display.maxBrightness, targetBrightness))
+        if !isAutoAdjust { noteManualBrightnessChange(display, value: target) }
 
-        if !isAutoAdjust {
-            manualAdjustLock.withLock {
-                lastManualAdjustDate = Date()
-            }
-            PresetService.shared.noteManualChange()
-            noteManualBrightnessChange(displayID: displayID, isBuiltin: display.isBuiltin, value: clamped)
-        }
-
-        let anim = animator(for: displayID)
-
-        // ~125 Hz: NSSlider renders discretely, so the step rate is the knob's frame rate.
-        // One step applies at once when the user turned smooth changes off (#272).
+        // At once when the user turned smooth changes off (#272).
         let instant = !isAutoAdjust && !display.isBuiltin && !SettingsService.shared.smoothBrightnessChanges
-        let smoothSteps = instant ? 1 : max(8, Int(duration / 0.008))
-
-        if display.hasNativeBrightness {
-            anim.animate(from: fromBrightness, to: clamped, steps: smoothSteps, duration: duration) { [weak self, weak display] value, _ in
-                guard let self, let display else { return }
-                display.brightness = value
-                let floatVal = Float(min(value, 100.0) / 100.0)
-                self.queue.async { self.setNativeBrightness(floatVal, for: displayID) }
-                BrightnessBoostService.shared.syncOverlay(for: display)
-            }
-        } else {
-            let currentStatus: Bool? = ddcAvailableLock.withLock { ddcAvailable[displayID] }
-
-            if currentStatus == false {
-                // Software path: the transfer-table write is a synchronous WindowServer call, so it runs off main or the
-                // glide stalls.
-                anim.animate(from: fromBrightness, to: clamped,
-                             steps: smoothSteps, duration: duration) { [weak self, weak display] value, _ in
-                    guard let self, let display else { return }
-                    display.brightness = value
-                    // Above 100 the boost sync owns the transfer table (see setBrightness).
-                    if value <= 100 {
-                        self.applyLatestSoftwareBrightness(value, for: displayID)
-                    } else {
-                        self.holdNativeAtFullUnderBoost(for: displayID)
-                    }
-                    BrightnessBoostService.shared.syncOverlay(for: display)
-                }
-            } else {
-                // DDC path, routed through the coalescing writer so steps that
-                // outpace the I2C bus are dropped instead of queued.
-                anim.animate(from: fromBrightness, to: clamped,
-                             steps: smoothSteps, duration: duration) { [weak self, weak display] value, _ in
-                    guard let self, let display else { return }
-                    display.brightness = value
-                    // Above 100 the boost sync owns the transfer table (see setBrightness).
-                    if value <= 100 {
-                        self.writeDDCBrightnessCoalesced(percent: value, for: displayID)
-                    } else {
-                        self.holdNativeAtFullUnderBoost(for: displayID)
-                    }
-                    BrightnessBoostService.shared.syncOverlay(for: display)
-                }
-            }
+        animators.animator(for: display.displayID).animate(
+            from: display.brightness, to: target, duration: instant ? 0 : duration
+        ) { [weak display] level, _ in
+            if let display { self.write(level, for: display) }
         }
     }
 
@@ -820,126 +716,6 @@ final class BrightnessService: @unchecked Sendable {
         }
         setSoftwareBrightness(f * 100.0, for: displayID)
     }
-
-    // MARK: - Internal Display (IODisplayGetFloatParameter)
-
-    private static nonisolated(unsafe) let ioDisplayBrightnessKey = "brightness" as CFString
-
-    /// Non-retained port: the caller does not release.
-    private func builtinIOService() -> io_service_t? {
-        guard let builtinID = CGHelpers.onlineDisplays().first(where: { CGDisplayIsBuiltin($0) != 0 }) else {
-            return nil
-        }
-
-        let servicePort = CGDisplayIOServicePort(builtinID)
-        if servicePort != MACH_PORT_NULL && servicePort != 0 {
-            return servicePort
-        }
-
-        return nil
-    }
-
-    private func builtinDisplayID() -> CGDirectDisplayID? {
-        CGHelpers.onlineDisplays().first { CGDisplayIsBuiltin($0) != 0 }
-    }
-
-    private func getInternalBrightness() -> Double? {
-        // Primary: DisplayServices (works on Apple Silicon, where IODisplayConnect is gone)
-        if let get = displayServicesGetBrightness, let id = builtinDisplayID() {
-            var v: Float = 0
-            if get(id, &v) == 0 {
-                return Double(v) * 100.0
-            }
-        }
-
-        // Fallback: use CGDisplayIOServicePort to get the specific builtin display service
-        if let servicePort = builtinIOService() {
-            var value: Float = 0
-            if IODisplayGetFloatParameter(
-                servicePort, 0, Self.ioDisplayBrightnessKey, &value
-            ) == KERN_SUCCESS {
-                return Double(value) * 100.0
-            }
-        }
-
-        // Fallback: iterate IODisplayConnect, excluding known external ports.
-        var externalPorts = Set<io_service_t>()
-        for id in CGHelpers.onlineDisplays() where CGDisplayIsBuiltin(id) == 0 {
-            let port = CGDisplayIOServicePort(id)
-            if port != MACH_PORT_NULL && port != 0 {
-                externalPorts.insert(port)
-            }
-        }
-
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IODisplayConnect"),
-            &iter
-        ) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iter) }
-
-        var service = IOIteratorNext(iter)
-        while service != 0 {
-            defer { IOObjectRelease(service); service = IOIteratorNext(iter) }
-            guard !externalPorts.contains(service) else { continue }
-            var value: Float = 0
-            if IODisplayGetFloatParameter(
-                service, 0, Self.ioDisplayBrightnessKey, &value
-            ) == KERN_SUCCESS {
-                return Double(value) * 100.0
-            }
-        }
-        return nil
-    }
-
-    private func setInternalBrightness(_ value: Float) {
-        // Primary: DisplayServices (works on Apple Silicon, where IODisplayConnect is gone)
-        if let set = _DSSetBrightness, let id = builtinDisplayID() {
-            if set(id, value) == 0 {
-                return
-            }
-        }
-
-        // Fallback: use CGDisplayIOServicePort to target only the builtin display service
-        if let servicePort = builtinIOService() {
-            if IODisplaySetFloatParameter(
-                servicePort, 0, Self.ioDisplayBrightnessKey, value
-            ) == KERN_SUCCESS {
-                return
-            }
-        }
-
-        // Fallback: iterate IODisplayConnect, skipping known external ports
-        var externalPorts = Set<io_service_t>()
-        for id in CGHelpers.onlineDisplays() where CGDisplayIsBuiltin(id) == 0 {
-            let port = CGDisplayIOServicePort(id)
-            if port != MACH_PORT_NULL && port != 0 {
-                externalPorts.insert(port)
-            }
-        }
-
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IODisplayConnect"),
-            &iter
-        ) == KERN_SUCCESS else {
-            return
-        }
-        defer { IOObjectRelease(iter) }
-
-        var service = IOIteratorNext(iter)
-        while service != 0 {
-            defer { IOObjectRelease(service); service = IOIteratorNext(iter) }
-            guard !externalPorts.contains(service) else { continue }
-            if IODisplaySetFloatParameter(
-                service, 0, Self.ioDisplayBrightnessKey, value
-            ) == KERN_SUCCESS {
-                return
-            }
-        }
-    }
 }
 
 // MARK: - Software Brightness Route
@@ -996,16 +772,9 @@ extension BrightnessService {
             applyLatestSoftwareBrightness(display.brightness, for: display.displayID)
         } else {
             // Hand the level back to hardware: resetting gamma alone would leave the backlight where DDC last set it.
-            queue.async { [weak self] in
-                guard let self else { return }
-                // An identity reset would clobber GammaService's table while it owns the display; reapply restores it.
-                if GammaService.shared.hasActiveAdjustment(for: display.displayID) {
-                    GammaService.shared.reapply(for: display.displayID)
-                } else {
-                    self.resetSoftwareBrightness(for: display.displayID)
-                }
-            }
-            writeDDCBrightnessCoalesced(percent: min(display.brightness, 100.0), for: display.displayID)
+            let displayID = display.displayID
+            queue.async { self.setSoftwareBrightness(100, for: displayID) }
+            writeDDCBrightnessCoalesced(percent: min(display.brightness, 100.0), for: displayID)
         }
         // Keep the boost overlay in step with the route change, as setBrightness does.
         BrightnessBoostService.shared.syncOverlay(for: display)
@@ -1071,25 +840,7 @@ extension BrightnessService {
         softwareBrightnessLock.withLock { softwareBrightnessFactors[displayID] = factor }
         saveSoftwareBrightness(factor: factor, for: displayID)
 
-        if GammaService.shared.hasActiveAdjustment(for: displayID) {
-            GammaService.shared.reapply(for: displayID)
-            return
-        }
-
-        let floatFactor = Float(factor)
-        let tableSize: UInt32 = 256
-        var red   = [CGGammaValue](repeating: 0, count: Int(tableSize))
-        var green = [CGGammaValue](repeating: 0, count: Int(tableSize))
-        var blue  = [CGGammaValue](repeating: 0, count: Int(tableSize))
-
-        for i in 0..<Int(tableSize) {
-            let v = CGGammaValue(Float(i) / Float(tableSize - 1) * floatFactor)
-            red[i]   = v
-            green[i] = v
-            blue[i]  = v
-        }
-
-        _ = CGSetDisplayTransferByTable(displayID, tableSize, &red, &green, &blue)
+        if !GammaService.shared.reapply(for: displayID) { GammaService.setRamp(top: Float(factor), for: displayID) }
     }
 
     /// BrightnessBoostService drives the transfer table above 1.0 through here, on the same serial queue as
@@ -1118,15 +869,6 @@ extension BrightnessService {
             self.setSoftwareBrightness(factor * 100.0, for: displayID)
         }
     }
-
-    func resetSoftwareBrightness(for displayID: CGDirectDisplayID) {
-        let size = 256
-        let values = (0..<size).map { CGGammaValue($0) / CGGammaValue(size - 1) }
-        var red = values
-        var green = values
-        var blue = values
-        CGSetDisplayTransferByTable(displayID, UInt32(size), &red, &green, &blue)
-    }
 }
 
 // MARK: - Apple displays (#169)
@@ -1138,7 +880,7 @@ extension BrightnessService {
     /// Whether macOS sets the backlight itself: the built-in and Apple externals (Studio Display, Pro Display
     /// XDR), whose brightness Crisp's DDC route did not change (#169). The vendor check keeps other monitors on DDC.
     static func hasNativeBrightness(_ displayID: CGDirectDisplayID) -> Bool {
-        if CGDisplayIsBuiltin(displayID) != 0 { return true }
+        if CGHelpers.isBuiltin(displayID) { return true }
         guard CGDisplayVendorNumber(displayID) == appleVendorID,
               _DSCanChangeBrightness?(displayID) == true else { return false }
         log.notice("display \(displayID, privacy: .public): Apple display, brightness over DisplayServices")
@@ -1169,21 +911,31 @@ extension BrightnessService {
         }
     }
 
-    /// Built-in: DisplayServices, then the IOKit fallbacks. An Apple external: DisplayServices only.
+    /// Percent; nil when the display does not answer. DisplayServices, then IOKit for a built-in it does not reach (Intel).
     fileprivate func nativeBrightness(for displayID: CGDirectDisplayID) -> Double? {
-        if CGDisplayIsBuiltin(displayID) != 0 { return getInternalBrightness() }
+        if let percent = displayServicesBrightness(displayID) { return percent }
         var value: Float = 0
-        guard displayServicesGetBrightness?(displayID, &value) == 0 else { return nil }
-        return Double(value) * 100.0
+        let answered = Self.tryBuiltinServices(displayID) {
+            IODisplayGetFloatParameter($0, 0, kIODisplayBrightnessKey as CFString, &value) == KERN_SUCCESS
+        }
+        return answered ? Double(value) * 100.0 : nil
     }
 
     // ponytail: one DisplayServices write per call, as the built-in always had; if a
     // Studio Display lags behind a slider drag, coalesce like the DDC pump does.
     fileprivate func setNativeBrightness(_ value: Float, for displayID: CGDirectDisplayID) {
-        if CGDisplayIsBuiltin(displayID) != 0 {
-            setInternalBrightness(value)
-        } else {
-            _ = _DSSetBrightness?(displayID, value)
+        guard _DSSetBrightness?(displayID, value) != 0 else { return }
+        _ = Self.tryBuiltinServices(displayID) {
+            IODisplaySetFloatParameter($0, 0, kIODisplayBrightnessKey as CFString, value) == KERN_SUCCESS
         }
+    }
+
+    /// Tries the services that can be the built-in's until one works: its own, then every IODisplayConnect that is
+    /// no known external's.
+    private static func tryBuiltinServices(_ displayID: CGDirectDisplayID, _ works: (io_service_t) -> Bool) -> Bool {
+        guard CGHelpers.isBuiltin(displayID) else { return false }
+        if let port = CGHelpers.ioServicePort(for: displayID), works(port) { return true }
+        let externals = Set(CGHelpers.onlineDisplays().filter { !CGHelpers.isBuiltin($0) }.compactMap(CGHelpers.ioServicePort))
+        return IORegistry.first(ofClass: "IODisplayConnect") { !externals.contains($0) && works($0) ? true : nil } ?? false
     }
 }

@@ -7,49 +7,27 @@ struct ImageAdjustmentView: View {
     /// apply side effect keys off this, not onAppear/onDisappear.
     let isExpanded: Bool
 
-    // MARK: - Local adjustment state (mirrors GammaAdjustment)
-    @State private var contrast: Double           // -100 … +100
-    @State private var gammaVal: Double           // -100 … +100
-    @State private var gain: Double               // -100 … +100
-    @State private var colorTemperature: Double   // -100 … +100
-    @State private var quantLevels: Double        // 2 … 256 (256 = ∞)
-    @State private var rGamma: Double
-    @State private var gGamma: Double
-    @State private var bGamma: Double
-    @State private var rGain: Double
-    @State private var gGain: Double
-    @State private var bGain: Double
-    @State private var isInverted: Bool
-    @State private var isPaused: Bool
+    @State private var adjustment: GammaAdjustment
 
     // Seed @State at init, not onAppear: mutating it there hitched the section's open animation.
     init(display: DisplayInfo, isExpanded: Bool) {
         _display = ObservedObject(wrappedValue: display)
         self.isExpanded = isExpanded
-        let saved = GammaService.shared.loadSavedState(for: display)
-        _contrast = State(initialValue: saved?.contrast ?? 0)
-        _gammaVal = State(initialValue: saved?.gammaVal ?? 0)
-        _gain = State(initialValue: saved?.gain ?? 0)
-        _colorTemperature = State(initialValue: saved?.colorTemperature ?? 0)
-        _quantLevels = State(initialValue: saved.map { Double($0.quantizationLevels) } ?? 256)
-        _rGamma = State(initialValue: saved?.rGamma ?? 0)
-        _gGamma = State(initialValue: saved?.gGamma ?? 0)
-        _bGamma = State(initialValue: saved?.bGamma ?? 0)
-        _rGain = State(initialValue: saved?.rGain ?? 0)
-        _gGain = State(initialValue: saved?.gGain ?? 0)
-        _bGain = State(initialValue: saved?.bGain ?? 0)
-        _isInverted = State(initialValue: saved?.isInverted ?? false)
-        _isPaused = State(initialValue: saved?.isPaused ?? false)
+        _adjustment = State(initialValue: Self.saved(for: display))
+    }
+
+    private static func saved(for display: DisplayInfo) -> GammaAdjustment {
+        GammaService.shared.loadSavedState(for: display) ?? GammaAdjustment()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
 
             // MARK: Global adjustments
-            adjustRow(icon: "circle.righthalf.filled", label: "Contrast", value: $contrast)
-            adjustRow(icon: "sparkle", label: "Gamma", value: $gammaVal)
-            adjustRow(icon: "bolt.fill", label: "Gain", value: $gain)
-            adjustRow(icon: "thermometer.medium", label: "Color Temp", value: $colorTemperature)
+            adjustRow(icon: "circle.righthalf.filled", label: "Contrast", value: $adjustment.contrast)
+            adjustRow(icon: "sparkle", label: "Gamma", value: $adjustment.gammaVal)
+            adjustRow(icon: "bolt.fill", label: "Gain", value: $adjustment.gain)
+            adjustRow(icon: "thermometer.medium", label: "Color Temp", value: $adjustment.colorTemperature)
             quantizationRow
 
             Divider()
@@ -57,18 +35,18 @@ struct ImageAdjustmentView: View {
                 .padding(.vertical, 2)
 
             // MARK: Per-channel gamma
-            adjustRow(icon: "r.circle", label: "Gamma R", value: $rGamma, accent: .red)
-            adjustRow(icon: "g.circle", label: "Gamma G", value: $gGamma, accent: .green)
-            adjustRow(icon: "b.circle", label: "Gamma B", value: $bGamma, accent: .blue)
+            adjustRow(icon: "r.circle", label: "Gamma R", value: $adjustment.rGamma, accent: .red)
+            adjustRow(icon: "g.circle", label: "Gamma G", value: $adjustment.gGamma, accent: .green)
+            adjustRow(icon: "b.circle", label: "Gamma B", value: $adjustment.bGamma, accent: .blue)
 
             Divider()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 2)
 
             // MARK: Per-channel gain
-            adjustRow(icon: "r.circle.fill", label: "Gain R", value: $rGain, accent: .red)
-            adjustRow(icon: "g.circle.fill", label: "Gain G", value: $gGain, accent: .green)
-            adjustRow(icon: "b.circle.fill", label: "Gain B", value: $bGain, accent: .blue)
+            adjustRow(icon: "r.circle.fill", label: "Gain R", value: $adjustment.rGain, accent: .red)
+            adjustRow(icon: "g.circle.fill", label: "Gain G", value: $adjustment.gGain, accent: .green)
+            adjustRow(icon: "b.circle.fill", label: "Gain B", value: $adjustment.bGain, accent: .blue)
 
             Divider()
                 .padding(.horizontal, 12)
@@ -91,18 +69,18 @@ struct ImageAdjustmentView: View {
                 actionButton(
                     title: "Invert Colors",
                     systemImage: "circle.lefthalf.filled",
-                    isActive: isInverted
+                    isActive: adjustment.isInverted
                 ) {
-                    isInverted.toggle()
+                    adjustment.isInverted.toggle()
                     commitAdjustment()
                 }
 
                 actionButton(
-                    title: isPaused ? "Resume Adjustments" : "Pause Adjustments",
-                    systemImage: isPaused ? "play.circle" : "pause.circle",
-                    isActive: isPaused
+                    title: adjustment.isPaused ? "Resume Adjustments" : "Pause Adjustments",
+                    systemImage: adjustment.isPaused ? "play.circle" : "pause.circle",
+                    isActive: adjustment.isPaused
                 ) {
-                    isPaused.toggle()
+                    adjustment.isPaused.toggle()
                     commitAdjustment()
                 }
 
@@ -111,7 +89,8 @@ struct ImageAdjustmentView: View {
                     systemImage: "arrow.counterclockwise",
                     isActive: false
                 ) {
-                    resetAll()
+                    adjustment = GammaAdjustment()
+                    commitAdjustment()
                 }
             }
             .padding(.horizontal, 12)
@@ -119,11 +98,11 @@ struct ImageAdjustmentView: View {
         }
         // initial: the panel builds this view only when it first opens, already expanded.
         .onChange(of: isExpanded, initial: true) { _, expanded in
-            if expanded && !current.isNeutral { GammaService.shared.apply(current, for: display.displayID) }
+            if expanded && !adjustment.isNeutral { GammaService.shared.apply(adjustment, for: display.displayID) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .crispGammaAdjustmentDidChange)) { note in
-            guard note.object as? String == display.displayUUID else { return }
-            show(GammaService.shared.loadSavedState(for: display) ?? GammaAdjustment())
+            // Also after a change made here: Pause on a neutral adjustment saves nothing and so switches itself back off.
+            if note.object as? String == display.displayUUID { adjustment = Self.saved(for: display) }
         }
     }
 
@@ -153,14 +132,14 @@ struct ImageAdjustmentView: View {
                 .frame(width: 72, alignment: .leading)
 
             // Round in the binding, not via `step:`, which would draw tick marks.
-            Slider(value: Binding(get: { quantLevels },
-                                  set: { quantLevels = $0.rounded() }),
+            Slider(value: Binding(get: { Double(adjustment.quantizationLevels) },
+                                  set: { adjustment.quantizationLevels = Int($0.rounded()) }),
                    in: 2...256) { _ in
                 commitAdjustment()
             }
             .accessibilityLabel("Quantization")
 
-            Text(quantLevels >= 255 ? "∞" : "\(Int(quantLevels))")
+            Text(adjustment.quantizationLevels >= 255 ? "∞" : "\(adjustment.quantizationLevels)")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .frame(width: 38, alignment: .trailing)
@@ -194,37 +173,8 @@ struct ImageAdjustmentView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Helpers
-
-    private var current: GammaAdjustment {
-        GammaAdjustment(
-            contrast: contrast, gammaVal: gammaVal, gain: gain,
-            colorTemperature: colorTemperature,
-            rGamma: rGamma, gGamma: gGamma, bGamma: bGamma,
-            rGain: rGain, gGain: gGain, bGain: bGain,
-            quantizationLevels: Int(quantLevels),
-            isInverted: isInverted, isPaused: isPaused
-        )
-    }
-
-    private func show(_ adj: GammaAdjustment) {
-        contrast = adj.contrast; gammaVal = adj.gammaVal; gain = adj.gain
-        colorTemperature = adj.colorTemperature
-        rGamma = adj.rGamma; gGamma = adj.gGamma; bGamma = adj.bGamma
-        rGain = adj.rGain; gGain = adj.gGain; bGain = adj.bGain
-        quantLevels = Double(adj.quantizationLevels)
-        isInverted = adj.isInverted
-        isPaused = adj.isPaused
-    }
-
     private func commitAdjustment() {
-        GammaService.shared.set(current, for: display)
-    }
-
-    @MainActor
-    private func resetAll() {
-        show(GammaAdjustment())
-        commitAdjustment()
+        GammaService.shared.set(adjustment, for: display)
     }
 }
 
