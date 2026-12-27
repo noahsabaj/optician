@@ -2,9 +2,11 @@ import XCTest
 
 @MainActor
 final class ShortcutSettingsTests: XCTestCase {
+    /// Always the same name: macOS keeps an empty file in ~/Library/Preferences for each one.
     private func isolatedDefaults() throws -> UserDefaults {
-        let suite = "com.crisp.tests.shortcuts.\(UUID().uuidString)"
+        let suite = "com.crisp.tests.shortcuts"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
         addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         return defaults
     }
