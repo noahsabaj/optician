@@ -200,11 +200,9 @@ class DisplayManager: ObservableObject {
 
         displays = updatedDisplays
 
-        // Migrates a legacy display-ID-keyed gamma adjustment to the UUID key before a saved one is
-        // reapplied (#32). The software brightness of a display with no UUID for a moment is still saved by
-        // ID, so that one looks at the displays that stay too.
+        // Both were saved by display ID once: moved to the UUID before a saved one is reapplied (#32).
         GammaService.shared.migrateLegacyStateIfNeeded(for: addedDisplays)
-        BrightnessService.shared.migrateLegacySoftBrightnessIfNeeded(for: updatedDisplays)
+        BrightnessService.shared.migrateLegacySoftBrightnessIfNeeded(for: addedDisplays)
 
         for display in addedDisplays {
             Task { await BrightnessService.shared.refreshBrightness(for: display) }
@@ -214,6 +212,7 @@ class DisplayManager: ObservableObject {
             if !display.isBuiltin {
                 Task {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard isListed(display) else { return }
                     await BrightnessService.shared.refreshBrightness(for: display)
                     VolumeService.shared.refreshVolume(for: display)
                 }
@@ -222,11 +221,13 @@ class DisplayManager: ObservableObject {
                 await display.loadDetails()
                 if !display.isBuiltin {
                     await self.autoEnableHiDPIIfNeeded(for: display)
+                    guard isListed(display) else { return }
                     await MirroredModeService.shared.reapplySaved(for: display)
                 }
             }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 300_000_000)
+                guard isListed(display) else { return }
                 BrightnessService.shared.reapplySoftwareBrightnessIfNeeded(for: display)
                 GammaService.shared.reapplyIfNeeded(for: display)
             }
@@ -249,6 +250,10 @@ class DisplayManager: ObservableObject {
 
         BrightnessService.shared.startObservingNativeBrightness(for: displays)
     }
+
+    /// For what waits after an arrival: macOS can give the ID to another monitor meanwhile, and this one's UUID
+    /// must not meet that one's values. The new entry has its own tasks.
+    private func isListed(_ display: DisplayInfo) -> Bool { displays.contains { $0 === display } }
 
     /// Monitor models (vendor-product, the override file's scope) the auto-enable has decided on. The admin
     /// password is asked only the first time Crisp sees a model (decided 2026-12-01); the Smooth Scaling
@@ -279,8 +284,7 @@ class DisplayManager: ObservableObject {
         // At wake a display can come back under a short-lived id with an incomplete mode list, read as "no
         // HiDPI modes" and raising the admin prompt wrongly: ask only if it still lacks them once settled.
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        guard displays.contains(where: { $0.displayID == display.displayID }),
-              CGDisplayIsOnline(display.displayID) != 0 else { return }
+        guard isListed(display), CGDisplayIsOnline(display.displayID) != 0 else { return }
         await display.loadDetails()
         Self.markHiDPIAutoSeen(model)
         guard needsHiDPI() else { return }
