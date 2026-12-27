@@ -7,7 +7,7 @@ final class DisplayPresetImageAdjustmentTests: XCTestCase {
         let entry = DisplayPresetEntry(displayUUID: "ABC", imageAdjustment: GammaAdjustment())
         let preset = DisplayPreset(name: "Day", icon: "sun.max", displays: [entry])
         let decoded = try roundTrip(preset)
-        XCTAssertTrue(decoded.includesImageAdjustment)
+        XCTAssertTrue(decoded.includes(.imageAdjustment))
         XCTAssertEqual(decoded.displays.first?.imageAdjustment, GammaAdjustment())
     }
 

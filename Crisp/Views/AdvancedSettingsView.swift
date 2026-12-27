@@ -628,11 +628,7 @@ private struct AdvancedDisplayPage: View {
     }
 
     private func loadProfiles() async {
-        let loaded = await ColorProfileService.shared.enumerateProfiles(for: display.displayUUID)
-        let current = ColorProfileService.shared.currentProfileURL(for: display.displayID)
-        profiles = loaded
-        // Match by path: the registry URL and FileManager's can differ in percent-encoding.
-        profilePath = loaded.first(where: { $0.path.path == current?.path })?.path ?? current
+        (profiles, profilePath) = await ColorProfileService.shared.profiles(for: display)
     }
 
     private func makeMain() {
@@ -646,9 +642,7 @@ private struct AdvancedDisplayPage: View {
     private func disconnect() {
         busy = true
         Task { @MainActor in
-            let result = await PhysicalDisplayToggleService.shared.disconnect(display)
-            displayManager.refreshDisplays()
-            if case .failure(let err) = result { showError(err.description, in: $errorText) }
+            if case .failure(let err) = await displayManager.disconnect(display) { showError(err.description, in: $errorText) }
             busy = false
         }
     }
@@ -722,9 +716,8 @@ private struct AdvancedInputPicker: View {
         }
         pending = true
         Task { @MainActor in
-            let result = await service.switchInput(display, to: value)
+            let result = await displayManager.switchInput(display, to: value)
             pending = false
-            displayManager.refreshDisplays()
             if case .failure(let error) = result {
                 showError(error.description, in: $message)
             }

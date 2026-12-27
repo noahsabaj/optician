@@ -1,7 +1,7 @@
 import Foundation
 
 /// One raw CGS mode table row (`CGSDisplayModeDescription`: modeNumber, flags at offset 4,
-/// logical size, freq, backing density), reduced to what the VRR detector needs.
+/// logical size, freq, backing density), reduced to what the VRR detector and the mode list need.
 struct VRRModeRecord: Equatable {
     let id: Int32
     let width: Int
@@ -9,6 +9,14 @@ struct VRRModeRecord: Equatable {
     let freq: Int
     let density: Float
     let flags: UInt32
+
+    /// A usable HiDPI (2x backing) mode that CG does not list (`knownIDs`). Panel aspect only: CGS also
+    /// lists off-aspect HiDPI modes (4:3 on 16:9) that render pillar-boxed; drop them, like the
+    /// built-in notch filter. With no known aspect (0) none is dropped for its shape.
+    func isHiddenHiDPI(knownIDs: Set<Int32>, nativeAspect: Double) -> Bool {
+        flags & VariableRefreshModes.unusableFlag == 0 && density >= 1.5 && !knownIDs.contains(id)
+            && (nativeAspect <= 0 || DisplayModeGeometry.matchesNativeAspect(width: width, height: height, nativeAspect: nativeAspect))
+    }
 }
 
 /// Detects the variable-refresh member of duplicate mode pairs (#31): a VRR external's mode

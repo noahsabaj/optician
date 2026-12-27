@@ -77,16 +77,15 @@ final class ResolutionService: @unchecked Sendable {
         // instead, same as setDisplayMode. See docs/display-notes.md (ResolutionService).
         let (targetID, _) = resolvedTargetDisplayID(for: displayID)
 
-        let match: (DisplayMode) -> Bool = {
+        guard let mode = DisplayMode.availableModes(for: targetID).first(where: {
             $0.width == saved.width && $0.height == saved.height && $0.isHiDPI == saved.hidpi &&
                 Self.refreshMatches($0.refreshRate, saved.refresh)
-        }
-        guard DisplayMode.availableModes(for: targetID).contains(where: match) else { return nil }
+        }) else { return nil }
 
         let now = CGDisplayCopyDisplayMode(displayID)
         Self.log.notice("display \(displayID, privacy: .public): came back from sleep on \(now?.width ?? 0, privacy: .public)x\(now?.height ?? 0, privacy: .public), restoring the pre-sleep \(saved.width, privacy: .public)x\(saved.height, privacy: .public) @\(Int(saved.refresh), privacy: .public)")
         return Task {
-            let ok = await self.reapply(on: targetID, where: match) ?? false
+            let ok = await self.apply(mode, on: targetID)
             ResolutionService.log.notice("display \(displayID, privacy: .public): mode restore after wake \(ok ? "ok" : "failed", privacy: .public)")
             return ok
         }
@@ -96,13 +95,16 @@ final class ResolutionService: @unchecked Sendable {
     /// renumber on a rebuild and the public call cannot set a hidden mode. nil when none matches.
     func reapply(on displayID: CGDirectDisplayID, where match: (DisplayMode) -> Bool) async -> Bool? {
         guard let mode = DisplayMode.availableModes(for: displayID).first(where: match) else { return nil }
-        let options: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        if let cgMode = (CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode])?
-            .first(where: { $0.ioDisplayModeID == mode.id }),
+        return await apply(mode, on: displayID)
+    }
+
+    /// For a mode just read from the menu's list, with the ID it has there.
+    func apply(_ mode: DisplayMode, on displayID: CGDirectDisplayID) async -> Bool {
+        if let cgMode = CGHelpers.allModes(of: displayID).first(where: { $0.ioDisplayModeID == mode.id }),
            await Self.applyModeSync(cgMode, on: displayID) {
             return true
         }
-        return await cgsFallback(modeID: UInt32(bitPattern: mode.id), on: displayID, scope: .forSession)
+        return await cgsFallback(modeID: mode.id, on: displayID, scope: .forSession)
     }
 
     // MARK: - Apply
@@ -128,14 +130,9 @@ final class ResolutionService: @unchecked Sendable {
             isVirtualDisplay: isMirrorRedirect || VirtualDisplayService.shared.isVirtualDisplay(targetID)
         )
 
-        let options: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-
         let cgMode: CGDisplayMode? = await Task.detached(priority: .userInitiated) {
-            guard let allRaw = CGDisplayCopyAllDisplayModes(targetID, options) as? [CGDisplayMode] else {
-                return nil
-            }
-
-            if let exact = allRaw.first(where: { $0.ioDisplayModeID == mode.ioDisplayModeID }) {
+            let allRaw = CGHelpers.allModes(of: targetID)
+            if let exact = allRaw.first(where: { $0.ioDisplayModeID == mode.id }) {
                 return exact
             }
 
@@ -148,16 +145,12 @@ final class ResolutionService: @unchecked Sendable {
         guard let cgMode else {
             // No CGDisplayMode with this id: a CGS-hidden HiDPI variant or the mirror-source last resort;
             // both apply through CGS.
-            return await cgsFallback(modeID: UInt32(bitPattern: mode.ioDisplayModeID), on: targetID, scope: scope)
+            return await cgsFallback(modeID: mode.id, on: targetID, scope: scope)
         }
 
-        let success = await Task.detached(priority: .userInitiated) {
-            await ResolutionService.applyModeSync(cgMode, on: targetID, scope: scope)
-        }.value
+        if await Self.applyModeSync(cgMode, on: targetID, scope: scope) { return true }
 
-        if success { return true }
-
-        return await cgsFallback(modeID: UInt32(bitPattern: cgMode.ioDisplayModeID), on: targetID, scope: scope)
+        return await cgsFallback(modeID: cgMode.ioDisplayModeID, on: targetID, scope: scope)
     }
 
     // MARK: - Rotation (#258)
@@ -190,16 +183,9 @@ final class ResolutionService: @unchecked Sendable {
 
     private func resolvedTargetDisplayID(for displayID: CGDirectDisplayID) -> (CGDirectDisplayID, Bool) {
         let mirrorSource = CGDisplayMirrorsDisplay(displayID)
-        guard mirrorSource != kCGNullDirectDisplay else {
+        guard mirrorSource != kCGNullDirectDisplay, !CGHelpers.allModes(of: mirrorSource).isEmpty else {
             return (displayID, false)
         }
-
-        let options: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        guard let sourceModes = CGDisplayCopyAllDisplayModes(mirrorSource, options) as? [CGDisplayMode],
-              !sourceModes.isEmpty else {
-            return (displayID, false)
-        }
-
         return (mirrorSource, true)
     }
 
@@ -228,22 +214,7 @@ final class ResolutionService: @unchecked Sendable {
         on displayID: CGDirectDisplayID,
         scope: CGConfigureOption = .forSession
     ) async -> Bool {
-        await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success,
-                  let cfg = config else {
-                return false
-            }
-
-            let result = CGConfigureDisplayWithDisplayMode(cfg, displayID, cgMode, nil)
-            guard result == .success else {
-                CGCancelDisplayConfiguration(cfg)
-                return false
-            }
-
-            let complete = CGCompleteDisplayConfiguration(cfg, scope)
-            return complete == .success
-        }
+        await CGHelpers.configureDisplays(scope) { CGConfigureDisplayWithDisplayMode($0, displayID, cgMode, nil) == .success }
     }
 
     // MARK: - CGSConfigureDisplayMode fallback (private API)
@@ -251,21 +222,20 @@ final class ResolutionService: @unchecked Sendable {
     /// Applies a mode by raw modeNumber via the private CGS API; reaches GPU-scaled HiDPI
     /// variants CG hides. See docs/display-notes.md (ResolutionService).
     private func cgsFallback(
-        modeID: UInt32,
+        modeID: Int32,
         on displayID: CGDirectDisplayID,
         scope: CGConfigureOption
     ) async -> Bool {
         // The commit can block while a link retrains: same cap as applyModeSync.
         let committed = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            Self.commitCGS(modeID: Int32(bitPattern: modeID), on: displayID, scope: scope)
+            Self.commitCGS(modeID: modeID, on: displayID, scope: scope)
         }
         guard committed else { return false }
         // Commit propagates async; wait for mode-change events (not a blind sleep) then verify.
         // Right after a disconnect the mode lands about 1.3 s after the commit, behind an
         // intermediate step, so wait through several events.
-        let target = Int32(bitPattern: modeID)
         let deadline = Date().addingTimeInterval(3)
-        while CGDisplayCopyDisplayMode(displayID)?.ioDisplayModeID != target {
+        while CGDisplayCopyDisplayMode(displayID)?.ioDisplayModeID != modeID {
             guard Date() < deadline else { return false }
             await ReconfigEvents.shared.next(for: displayID, matching: .setModeFlag, timeout: deadline.timeIntervalSinceNow)
         }
@@ -274,13 +244,7 @@ final class ResolutionService: @unchecked Sendable {
 
     /// Blocks: call it off the main thread.
     nonisolated private static func commitCGS(modeID: Int32, on displayID: CGDirectDisplayID, scope: CGConfigureOption) -> Bool {
-        var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { return false }
-        guard CGSConfigureDisplayMode(cfg, displayID, modeID) == .success else {
-            CGCancelDisplayConfiguration(cfg)
-            return false
-        }
-        return CGCompleteDisplayConfiguration(cfg, scope) == .success
+        CGHelpers.transaction(scope) { CGSConfigureDisplayMode($0, displayID, modeID) == .success }
     }
 
     // MARK: - Trial
@@ -292,8 +256,8 @@ final class ResolutionService: @unchecked Sendable {
         guard let old = CGDisplayCopyDisplayMode(id)?.ioDisplayModeID, old != new, new >= 0,
               CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay else { return .failed }
         let outcome = await DisplayTrial(
-            apply: { await self.cgsFallback(modeID: UInt32(bitPattern: new), on: id, scope: .forAppOnly) },
-            keep: { await self.cgsFallback(modeID: UInt32(bitPattern: new), on: id, scope: .permanently) },
+            apply: { await self.cgsFallback(modeID: new, on: id, scope: .forAppOnly) },
+            keep: { await self.cgsFallback(modeID: new, on: id, scope: .permanently) },
             goBack: { _ = Self.commitCGS(modeID: old, on: id, scope: .forSession) }
         ).run { await KeepPicturePrompt.ask(on: id) }
         if outcome == .kept {

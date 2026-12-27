@@ -20,10 +20,8 @@ final class EdgeCrossingService {
     private func start() {
         guard monitors.isEmpty else { return }
         refreshBounds()
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshBounds() }
+        screenObserver = NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            self?.refreshBounds()
         }
         // ponytail: plain moves only; a warp in the middle of a window drag is untested.
         if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in

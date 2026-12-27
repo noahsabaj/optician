@@ -10,20 +10,16 @@ final class HiDPIService: @unchecked Sendable {
 
     private var refreshTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
 
-    private let overridesBase = URL(fileURLWithPath: "/Library/Displays/Contents/Resources/Overrides")
-
     // MARK: - Public API
 
     /// The override file has Crisp's key. The file alone is no sign: another tool's keys can be in it.
     func isHiDPIEnabled(vendor: UInt32, product: UInt32) -> Bool {
-        guard let data = try? Data(contentsOf: overridePlistURL(vendor: vendor, product: product)),
-              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return false }
-        return dict["scale-resolutions"] != nil
+        overrideFile(vendor: vendor, product: product)?[HiDPIOverrideCommand.key] != nil
     }
 
     func disableHiDPI(vendor: UInt32, product: UInt32) async -> String? {
-        await disableHiDPIPlist(vendor: vendor, product: product)
+        guard isHiDPIEnabled(vendor: vendor, product: product) else { return nil }
+        return await executePrivilegedCommand(HiDPIOverrideCommand.remove(vendor: vendor, product: product))
     }
 
     func refreshModes(for display: DisplayInfo) {
@@ -33,14 +29,10 @@ final class HiDPIService: @unchecked Sendable {
         refreshTasks[physicalID] = Task {
             // A newer call for this display takes over; `try?` alone would run this one early.
             guard (try? await Task.sleep(nanoseconds: 500_000_000)) != nil else { return }
-            async let modes = Task.detached(priority: .userInitiated) {
+            display.availableModes = await Task.detached(priority: .userInitiated) {
                 DisplayMode.availableModes(for: physicalID)
             }.value
-            async let current = Task.detached(priority: .userInitiated) {
-                DisplayMode.currentMode(for: physicalID)
-            }.value
-            display.availableModes = await modes
-            display.currentDisplayMode = await current
+            await display.reloadCurrentMode()
         }
     }
 
@@ -89,19 +81,13 @@ final class HiDPIService: @unchecked Sendable {
         } catch {
             return "Failed to generate override: \(error.localizedDescription)"
         }
-        if let err = await executePrivilegedCommand(HiDPIOverrideCommand.appleScriptLiteral(command)) {
+        if let err = await executePrivilegedCommand(command) {
             return err
         }
 
         triggerDisplayReenumeration(vendor: vendor, product: product)
 
         return nil
-    }
-
-    private func disableHiDPIPlist(vendor: UInt32, product: UInt32) async -> String? {
-        guard isHiDPIEnabled(vendor: vendor, product: product) else { return nil }
-        let command = HiDPIOverrideCommand.remove(vendor: vendor, product: product)
-        return await executePrivilegedCommand(HiDPIOverrideCommand.appleScriptLiteral(command))
     }
 
     // MARK: - Helpers
@@ -113,24 +99,13 @@ final class HiDPIService: @unchecked Sendable {
     /// It runs on scriptQueue: it waits for the password dialog (minutes), and the key tap and wake chain
     /// run on main.
     func executePrivilegedCommand(_ command: String) async -> String? {
-        // The auth dialog steals key focus and would trip the panel's auto-dismiss; suppress it, and keep
-        // suppressing briefly after it closes.
-        PanelOpenGuard.suppressAutoDismiss = true
-        let generation = PanelOpenGuard.suppressGeneration
-        defer {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                // Skip if a newer suppression window opened since (caller wraps a whole
-                // soft-reconnect in one); resetting here would clear it mid-reconnect.
-                if PanelOpenGuard.suppressGeneration == generation {
-                    PanelOpenGuard.suppressAutoDismiss = false
-                }
-            }
-        }
+        // The auth dialog steals key focus and would trip the panel's auto-dismiss.
+        let release = PanelOpenGuard.holdOff(for: 0.5)
+        defer { release() }
         return await withCheckedContinuation { continuation in
             Self.scriptQueue.async {
                 let script = """
-                    do shell script "\(command)" with administrator privileges
+                    do shell script "\(HiDPIOverrideCommand.appleScriptLiteral(command))" with administrator privileges
                     """
                 guard let appleScript = NSAppleScript(source: script) else {
                     continuation.resume(returning: "Failed to create AppleScript")
@@ -153,81 +128,37 @@ final class HiDPIService: @unchecked Sendable {
     }
 
     private func triggerDisplayReenumeration(vendor: UInt32, product: UInt32) {
-        var iterator: io_iterator_t = 0
-        let matching = IOServiceMatching("IODisplayConnect")
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return }
-        defer { IOObjectRelease(iterator) }
-
-        // Next in the loop head, not in a defer: a defer also runs on the break below and fetched one more
-        // service that nothing released.
-        while case let service = IOIteratorNext(iterator), service != 0 {
-            defer { IOObjectRelease(service) }
-
-            guard let cfDict = IODisplayCreateInfoDictionary(service, IOOptionBits(kIODisplayOnlyPreferredName))?.takeRetainedValue() else {
-                continue
-            }
-            let dict = cfDict as NSDictionary
-
-            let serviceVendor: UInt32
-            let serviceProduct: UInt32
-
-            if let v = dict["DisplayVendorID"] as? UInt32 {
-                serviceVendor = v
-            } else if let v = dict["DisplayVendorID"] as? Int {
-                serviceVendor = UInt32(bitPattern: Int32(truncatingIfNeeded: v))
-            } else { continue }
-
-            if let p = dict["DisplayProductID"] as? UInt32 {
-                serviceProduct = p
-            } else if let p = dict["DisplayProductID"] as? Int {
-                serviceProduct = UInt32(bitPattern: Int32(truncatingIfNeeded: p))
-            } else { continue }
-
-            guard serviceVendor == vendor && serviceProduct == product else { continue }
-
-            IOServiceRequestProbe(service, 0)
-            break
-        }
+        _ = IORegistry.displayConnect(vendor: vendor, product: product) { IOServiceRequestProbe($0, 0) }
     }
 
-    private func overrideDir(vendor: UInt32) -> URL {
-        overridesBase
-            .appendingPathComponent(String(format: "DisplayVendorID-%x", vendor))
-    }
-
-    private func overridePlistURL(vendor: UInt32, product: UInt32) -> URL {
-        overrideDir(vendor: vendor)
-            .appendingPathComponent(String(format: "DisplayProductID-%x", product))
+    /// The override plist as it is on disk. Reading /Library/Displays needs no privileges.
+    private func overrideFile(vendor: UInt32, product: UInt32) -> [String: Any]? {
+        let path = HiDPIOverrideCommand.paths(vendor: vendor, product: product).destination
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
     /// True when the on-disk override plist's scale-resolutions equals `scaledModes` (order-independent),
-    /// so callers can skip the privileged rewrite. Reading /Library/Displays needs no privileges.
+    /// so callers can skip the privileged rewrite.
     private func overridePlistMatches(vendor: UInt32, product: UInt32, scaledModes: [Data]) -> Bool {
-        let url = overridePlistURL(vendor: vendor, product: product)
-        guard let data = try? Data(contentsOf: url),
-              let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-              let dict = obj as? [String: Any],
-              let existing = dict["scale-resolutions"] as? [Data]
-        else { return false }
+        guard let existing = overrideFile(vendor: vendor, product: product)?[HiDPIOverrideCommand.key] as? [Data] else { return false }
         return Set(existing) == Set(scaledModes)
     }
 
     /// Dense HiDPI ladder for smooth scaling, opt-in per display since it floods System Settings'
     /// resolution list. See docs/display-notes.md (HiDPIService).
-    func generateSmoothScaledModes(nativeWidth: Int, nativeHeight: Int,
-                                   minScale: Double = 0.5) -> [Data] {
-        smoothScaledLogicalSizes(nativeWidth: nativeWidth, nativeHeight: nativeHeight, minScale: minScale)
+    private func generateSmoothScaledModes(nativeWidth: Int, nativeHeight: Int) -> [Data] {
+        smoothScaledLogicalSizes(nativeWidth: nativeWidth, nativeHeight: nativeHeight)
             .map { encodeScaledMode(backingW: $0.width * 2, backingH: $0.height * 2) }
     }
 
     /// Logical sizes smooth scaling injects: native width stepped down by 16 points (BetterDisplay's grid),
-    /// height held to the panel's aspect, down to `minScale`×native. Exposed so the UI can tell whether
-    /// they enumerated yet (only after a reconnect).
-    func smoothScaledLogicalSizes(nativeWidth: Int, nativeHeight: Int,
-                                  minScale: Double = 0.5) -> [(width: Int, height: Int)] {
+    /// height held to the panel's aspect, down to half of native. Exposed so the UI can tell whether they
+    /// enumerated yet (only after a reconnect).
+    func smoothScaledLogicalSizes(nativeWidth: Int, nativeHeight: Int) -> [(width: Int, height: Int)] {
         // A display that reports no size yet: 0 / 0 below is NaN, and Int(NaN) traps.
         guard nativeWidth > 0, nativeHeight > 0 else { return [] }
-        let minW = Int((Double(nativeWidth) * minScale).rounded())
+        let minW = Int((Double(nativeWidth) * 0.5).rounded())
         var stops: [(width: Int, height: Int)] = []
         var w = nativeWidth
         while w >= minW {
@@ -240,15 +171,8 @@ final class HiDPIService: @unchecked Sendable {
 
     /// Backing resolution as the 8-byte big-endian pair `scale-resolutions` expects.
     private func encodeScaledMode(backingW: Int, backingH: Int) -> Data {
-        var bytes = [UInt8](repeating: 0, count: 8)
-        bytes[0] = UInt8((backingW >> 24) & 0xFF)
-        bytes[1] = UInt8((backingW >> 16) & 0xFF)
-        bytes[2] = UInt8((backingW >> 8) & 0xFF)
-        bytes[3] = UInt8(backingW & 0xFF)
-        bytes[4] = UInt8((backingH >> 24) & 0xFF)
-        bytes[5] = UInt8((backingH >> 16) & 0xFF)
-        bytes[6] = UInt8((backingH >> 8) & 0xFF)
-        bytes[7] = UInt8(backingH & 0xFF)
-        return Data(bytes)
+        [UInt32(backingW), UInt32(backingH)].reduce(into: Data()) { data, side in
+            withUnsafeBytes(of: side.bigEndian) { data.append(contentsOf: $0) }
+        }
     }
 }

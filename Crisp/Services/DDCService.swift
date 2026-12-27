@@ -5,9 +5,6 @@ import IOKit.i2c
 import IOKit.graphics
 import os.log
 
-@_silgen_name("CGDisplayIOServicePort")
-private func CGDisplayIOServicePort(_ display: CGDirectDisplayID) -> io_service_t
-
 /// DDC/CI over I2C: IOAVService (Apple Silicon) or IOFramebuffer (Intel). Each display has its own
 /// queue, so one blocked channel cannot stall another (docs/ddc-notes.md).
 final class DDCService: @unchecked Sendable {
@@ -77,53 +74,32 @@ final class DDCService: @unchecked Sendable {
         let externalIDs = CGHelpers.onlineDisplays().filter { CGDisplayIsBuiltin($0) == 0 }
         guard !externalIDs.isEmpty else { return ([:], []) }
 
-        let root = IORegistryGetRootEntry(kIOMainPortDefault)
-        defer { IOObjectRelease(root) }
-        var iterator: io_iterator_t = 0
-        guard IORegistryEntryCreateIterator(
-            root, kIOServicePlane,
-            IOOptionBits(kIORegistryIterateRecursively),
-            &iterator
-        ) == KERN_SUCCESS else { return ([:], []) }
-        defer { IOObjectRelease(iterator) }
-
         var ordered: [AVChannel] = []
         var identities: [DDCServiceMatcher.Identity?] = []
         var lastIdentity: DDCServiceMatcher.Identity? = nil
 
-        var entry = IOIteratorNext(iterator)
-        while entry != IO_OBJECT_NULL {
-            if let da = IORegistryEntryCreateCFProperty(
-                    entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0
-               )?.takeRetainedValue() as? [String: Any],
+        // The whole plane, not one class: a channel belongs to the identity seen last before it.
+        IORegistry.forEachService { entry in
+            if let da: [String: Any] = IORegistry.property("DisplayAttributes", of: entry),
                let pa = da["ProductAttributes"] as? [String: Any],
-                let id = Self.displayIdentity(from: pa, location: ioRegistryPath(for: entry)) {
+               let id = Self.displayIdentity(from: pa, location: IORegistry.path(of: entry)) {
                 lastIdentity = id
             }
 
             // Enumerate only; probing here can block for seconds on some monitors.
-            if ioClassName(entry) == "DCPAVServiceProxy" {
-                let location = IORegistryEntryCreateCFProperty(
-                    entry, "Location" as CFString, kCFAllocatorDefault, 0
-                )?.takeRetainedValue() as? String
+            if IORegistry.className(of: entry) == "DCPAVServiceProxy" {
+                let location: String? = IORegistry.property("Location", of: entry)
                 if location == nil || location == "External",
                    let avService = IOAVServiceCreateWithService(kCFAllocatorDefault, entry)?.takeRetainedValue() {
-                    ordered.append(AVChannel(service: avService, providerClass: parentProviderClass(of: entry)))
+                    ordered.append(AVChannel(service: avService, providerClass: providerClass(ofParentOf: entry)))
                     identities.append(lastIdentity)
                 }
             }
-
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iterator)
         }
 
         // Matching lives in `DDCServiceMatcher` (Crisp/Models).
         let displays: [(id: CGDirectDisplayID, identity: DDCServiceMatcher.Identity)] = externalIDs.map {
-            (id: $0, identity: DDCServiceMatcher.Identity(
-                vendor: CGDisplayVendorNumber($0),
-                product: CGDisplayModelNumber($0),
-                serial: CGDisplaySerialNumber($0),
-                location: channelLocation(for: $0)))
+            (id: $0, identity: DDCServiceMatcher.Identity(displayID: $0, location: channelLocation(for: $0)))
         }
         let result = DDCServiceMatcher.match(services: identities, displays: displays)
 
@@ -161,29 +137,10 @@ final class DDCService: @unchecked Sendable {
         return (result.byDisplayID.mapValues { ordered[$0] }, ordered)
     }
 
-    private func parentProviderClass(of entry: io_service_t) -> String? {
-        var parent: io_registry_entry_t = 0
-        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else { return nil }
+    private func providerClass(ofParentOf entry: io_service_t) -> String? {
+        guard let parent = Self.parent(of: entry) else { return nil }
         defer { IOObjectRelease(parent) }
-        return IORegistryEntryCreateCFProperty(
-            parent, "EPICProviderClass" as CFString, kCFAllocatorDefault, 0
-        )?.takeRetainedValue() as? String
-    }
-
-    private func ioRegistryPath(for entry: io_service_t) -> String? {
-        let path = UnsafeMutablePointer<CChar>.allocate(capacity: 1024)
-        defer { path.deallocate() }
-        guard IORegistryEntryGetPath(entry, kIOServicePlane, path) == KERN_SUCCESS else {
-            return nil
-        }
-        return String(cString: path)
-    }
-
-    private func ioClassName(_ entry: io_service_t) -> String? {
-        let buf = UnsafeMutablePointer<CChar>.allocate(capacity: 128)
-        defer { buf.deallocate() }
-        guard IOObjectGetClass(entry, buf) == KERN_SUCCESS else { return nil }
-        return String(cString: buf)
+        return IORegistry.property("EPICProviderClass", of: parent)
     }
 
     /// Cache only, cheap enough for a view body. False until a read or write has looked the channel up.
@@ -246,7 +203,8 @@ final class DDCService: @unchecked Sendable {
 
     /// Each message goes out twice, 10 ms before each copy, as in MonitorControl, BetterDisplay and m1ddc:
     /// some monitors act only on the second (docs/ddc-notes.md, PR #245).
-    private func arm64Send(_ channel: AVChannel, _ buf: inout [UInt8]) -> IOReturn {
+    private func arm64Send(_ channel: AVChannel, _ message: [UInt8]) -> IOReturn {
+        var buf = message
         var ret = kIOReturnSuccess
         for _ in 0..<2 {
             Thread.sleep(forTimeInterval: 0.01)
@@ -264,18 +222,14 @@ final class DDCService: @unchecked Sendable {
             return false
         }
 
-        let valueHigh = UInt8((value >> 8) & 0xFF)
-        let valueLow  = UInt8(value & 0xFF)
-        let payload: [UInt8] = [0x84, 0x03, command, valueHigh, valueLow]
-        var buf = payload + [ddcChecksum(destAddress: 0x6E, bytes: [0x51] + payload)]
-        let ret = arm64Send(channel, &buf)
+        let ret = arm64Send(channel, DDCPacket.set(command, value))
         if ret != kIOReturnSuccess {
             Self.log.debug("write \(Self.hex(command), privacy: .public)=\(value, privacy: .public) display \(displayID, privacy: .public): I2C error \(String(format: "0x%08X", ret), privacy: .public)")
         }
         return ret == kIOReturnSuccess
     }
 
-    /// Get VCP. Reply bytes 4-7 are [maxHigh, maxLow, curHigh, curLow].
+    /// Get VCP.
     private func arm64Read(displayID: CGDirectDisplayID, command: UInt8) -> (current: UInt16, max: UInt16)? {
         guard let channel = findAVService(for: displayID) else {
             Self.log.debug("read \(Self.hex(command), privacy: .public) display \(displayID, privacy: .public): no DDC channel")
@@ -286,10 +240,7 @@ final class DDCService: @unchecked Sendable {
             return nil
         }
 
-        let requestPayload: [UInt8] = [0x82, 0x01, command]
-        var requestBuf = requestPayload + [ddcChecksum(destAddress: 0x6E, bytes: [0x51] + requestPayload)]
-
-        let writeRet = arm64Send(channel, &requestBuf)
+        let writeRet = arm64Send(channel, DDCPacket.get(command))
         guard writeRet == kIOReturnSuccess else {
             return fail("request write I2C error \(String(format: "0x%08X", writeRet))")
         }
@@ -302,33 +253,13 @@ final class DDCService: @unchecked Sendable {
             return fail("reply read I2C error \(String(format: "0x%08X", readRet))")
         }
 
-        // Reply: [0x6E, len 0x88, 0x02, result, VCP echo, type, maxHi, maxLo, curHi, curLo, chk]
-
-        // A monitor can ack the read yet return stale EDID bytes or a null frame: check the DDC/CI
-        // signature and VCP echo before trusting bytes 6-9 (docs/ddc-notes.md).
-        guard replyBuf[0] == 0x6E,      // source address
-              replyBuf[2] == 0x02,      // Get VCP Feature Reply opcode
-              replyBuf[3] == 0x00,      // result code: no error
-              replyBuf[4] == command    // echo of the VCP code we asked for
-        else {
-            let head = replyBuf.prefix(6).map { String(format: "%02X", $0) }.joined(separator: " ")
-            return fail("bad reply header [\(head)] (null frame, echo, or stale EDID bytes)")
+        switch DDCPacket.reply(replyBuf, to: command) {
+        case .bad(let reason):
+            return fail(reason)
+        case .value(let current, let max):
+            Self.log.notice("read \(Self.hex(command), privacy: .public) display \(displayID, privacy: .public): ok \(current, privacy: .public)/\(max, privacy: .public)")
+            return (current, max)
         }
-
-        // Header alone is weak: a wedged controller (docs/ddc-notes.md) can pass it with
-        // garbage values. The checksum (0x50 seed over bytes 0-9) must match byte 10 too.
-        guard ddcChecksum(destAddress: 0x50, bytes: Array(replyBuf[0...9])) == replyBuf[10] else {
-            return fail("bad reply checksum")
-        }
-
-        let maxVal = (UInt16(replyBuf[6]) << 8) | UInt16(replyBuf[7])
-        let curVal = (UInt16(replyBuf[8]) << 8) | UInt16(replyBuf[9])
-        // Max 0 would make every write 0. Input select has no scale and some monitors report 0 for it.
-        guard maxVal > 0 || command == DDCInputSource.vcp else {
-            return fail("reply carries max 0")
-        }
-        Self.log.notice("read \(Self.hex(command), privacy: .public) display \(displayID, privacy: .public): ok \(curVal, privacy: .public)/\(maxVal, privacy: .public)")
-        return (current: curVal, max: maxVal)
     }
 
     enum CapabilitiesChunk { case data([UInt8]), bad, noChannel }
@@ -350,82 +281,32 @@ final class DDCService: @unchecked Sendable {
 
     // MARK: - Intel (x86_64) IOFramebuffer Path
 
-    /// Shared with DisplayLuminanceService. Some monitors report these as negative Int bit-patterns.
+    /// Shared with DisplayLuminanceService and DitherService.
     nonisolated static func displayIdentity(
         from productAttributes: [String: Any],
         location: String? = nil
     ) -> DDCServiceMatcher.Identity? {
-        func u32(_ value: Any?) -> UInt32? {
-            if let v = value as? UInt32 { return v }
-            if let v = value as? Int { return UInt32(bitPattern: Int32(truncatingIfNeeded: v)) }
-            if let v = value as? NSNumber { return v.uint32Value }
-            return nil
-        }
-        guard let vendor = u32(productAttributes["LegacyManufacturerID"]),
-              let product = u32(productAttributes["ProductID"]) else { return nil }
+        guard let vendor = IORegistry.uint32(productAttributes["LegacyManufacturerID"]),
+              let product = IORegistry.uint32(productAttributes["ProductID"]) else { return nil }
         return DDCServiceMatcher.Identity(vendor: vendor, product: product,
-                                          serial: u32(productAttributes["SerialNumber"]) ?? 0,
+                                          serial: IORegistry.uint32(productAttributes["SerialNumber"]) ?? 0,
                                           location: location)
     }
 
     /// Returns a retained io_service_t; the caller releases it.
     private func framebufferService(for displayID: CGDirectDisplayID) -> io_service_t? {
         if Self.isOff(displayID) { return nil }
-        // Strategy 1: Use CGDisplayIOServicePort (deprecated but functional on macOS 15)
-        let servicePort = CGDisplayIOServicePort(displayID)
-        if servicePort != MACH_PORT_NULL && servicePort != 0 {
-            var parent: io_service_t = 0
-            if IORegistryEntryGetParentEntry(servicePort, kIOServicePlane, &parent) == KERN_SUCCESS, parent != 0 {
-                return parent
-            }
-        }
-
-        let vendor = CGDisplayVendorNumber(displayID)
-        let model  = CGDisplayModelNumber(displayID)
-
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IODisplayConnect"),
-            &iter
-        ) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iter) }
-
-        var service = IOIteratorNext(iter)
-        while service != 0 {
-            defer { IOObjectRelease(service); service = IOIteratorNext(iter) }
-
-            guard let cfDict = IODisplayCreateInfoDictionary(
-                service,
-                IOOptionBits(kIODisplayOnlyPreferredName)
-            )?.takeRetainedValue() as? NSDictionary else { continue }
-
-            let sVendor: UInt32
-            let sModel: UInt32
-            if let v = cfDict["DisplayVendorID"] as? UInt32 { sVendor = v } else if let v = cfDict["DisplayVendorID"] as? Int {
-                sVendor = UInt32(bitPattern: Int32(truncatingIfNeeded: v))
-            } else { continue }
-
-            if let m = cfDict["DisplayProductID"] as? UInt32 { sModel = m } else if let m = cfDict["DisplayProductID"] as? Int {
-                sModel = UInt32(bitPattern: Int32(truncatingIfNeeded: m))
-            } else { continue }
-
-            guard sVendor == vendor && sModel == model else { continue }
-
-            var parent: io_service_t = 0
-            guard IORegistryEntryGetParentEntry(service, kIOServicePlane, &parent) == KERN_SUCCESS,
-                  parent != 0 else { continue }
-            return parent
-        }
-        return nil
+        // CGDisplayIOServicePort first: deprecated, but functional on macOS 15.
+        if let port = CGHelpers.ioServicePort(for: displayID), let parent = Self.parent(of: port) { return parent }
+        return IORegistry.displayConnect(
+            vendor: CGDisplayVendorNumber(displayID), product: CGDisplayModelNumber(displayID), Self.parent)
     }
 
-    // MARK: - DDC Checksum
-
-    private func ddcChecksum(destAddress: UInt8, bytes: [UInt8]) -> UInt8 {
-        var cs: UInt8 = destAddress
-        for b in bytes { cs ^= b }
-        return cs
+    /// Retained: the caller releases it.
+    private static func parent(of entry: io_registry_entry_t) -> io_registry_entry_t? {
+        var parent: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS, parent != 0 else { return nil }
+        return parent
     }
 
     // MARK: - Synchronous DDC I/O (called on a per-display queue)
@@ -541,57 +422,20 @@ final class DDCService: @unchecked Sendable {
     // MARK: - Intel Write/Read
 
     private func intelWriteSynchronous(displayID: CGDirectDisplayID, command: UInt8, value: UInt16) -> Bool {
-        guard let fb = framebufferService(for: displayID) else {
-            return false
-        }
-        defer { IOObjectRelease(fb) }
-
-        // Try all I2C buses (DDC bus is not always bus 0)
-        for busIndex: UInt32 in 0..<8 {
-            var iface: io_service_t = 0
-            guard IOFBCopyI2CInterfaceForBus(fb, busIndex, &iface) == KERN_SUCCESS else { continue }
-            defer { IOObjectRelease(iface) }
-
-            var conn: IOI2CConnectRef?
-            guard IOI2CInterfaceOpen(iface, IOOptionBits(0), &conn) == KERN_SUCCESS,
-                  let conn = conn else { continue }
-            defer { IOI2CInterfaceClose(conn, IOOptionBits(0)) }
-
-            // Set VCP packet: [0x51, 0x84, 0x03, VCP, val_hi, val_lo, checksum]
-            var buf: [UInt8] = [
-                0x51,
-                0x84,
-                0x03,
-                command,
-                UInt8(value >> 8),
-                UInt8(value & 0xFF)
-            ]
-            buf.append(ddcChecksum(destAddress: 0x6E, bytes: buf))
-            let bufCount = buf.count
-
-            let ok = buf.withUnsafeMutableBytes { raw -> Bool in
-                guard let ptr = raw.baseAddress else { return false }
-                var req = IOI2CRequest()
-                req.commFlags           = 0
-                req.sendAddress         = 0x6E
-                req.sendTransactionType = IOOptionBits(kIOI2CSimpleTransactionType)
-                req.sendSubAddress      = 0
-                req.sendBuffer          = UInt(bitPattern: ptr)
-                req.sendBytes           = UInt32(bufCount)
-                req.replyTransactionType = IOOptionBits(kIOI2CNoTransactionType)
-                req.replyBytes          = 0
-                req.minReplyDelay       = 10_000_000 // 10ms
-                let kr = IOI2CSendRequest(conn, IOOptionBits(0), &req)
-                return kr == KERN_SUCCESS && req.result == KERN_SUCCESS
-            }
-            if ok {
-                return true
-            }
-        }
-        return false
+        intelTransact(displayID, send: DDCPacket.set(command, value), replyLength: 0, delay: 10_000_000) { _ in true } ?? false
     }
 
     private func intelReadSynchronous(displayID: CGDirectDisplayID, command: UInt8) -> (current: UInt16, max: UInt16)? {
+        intelTransact(displayID, send: DDCPacket.get(command), replyLength: 12, delay: 50_000_000) { reply in
+            guard case .value(let current, let max) = DDCPacket.reply(reply, to: command) else { return nil }
+            return (current, max)
+        }
+    }
+
+    /// One DDC/CI transaction on each I2C bus in turn (the DDC bus is not always bus 0), until one takes the message
+    /// and `take` accepts its reply. `delay` is in nanoseconds; no reply is asked for when `replyLength` is 0.
+    private func intelTransact<T>(_ displayID: CGDirectDisplayID, send: [UInt8], replyLength: Int, delay: UInt64,
+                                  _ take: ([UInt8]) -> T?) -> T? {
         guard let fb = framebufferService(for: displayID) else { return nil }
         defer { IOObjectRelease(fb) }
 
@@ -601,53 +445,30 @@ final class DDCService: @unchecked Sendable {
             defer { IOObjectRelease(iface) }
 
             var conn: IOI2CConnectRef?
-            guard IOI2CInterfaceOpen(iface, IOOptionBits(0), &conn) == KERN_SUCCESS,
-                  let conn = conn else { continue }
+            guard IOI2CInterfaceOpen(iface, IOOptionBits(0), &conn) == KERN_SUCCESS, let conn else { continue }
             defer { IOI2CInterfaceClose(conn, IOOptionBits(0)) }
 
-            // Get VCP request: [0x51, 0x82, 0x01, VCP, checksum]
-            var sendBuf: [UInt8] = [0x51, 0x82, 0x01, command]
-            sendBuf.append(ddcChecksum(destAddress: 0x6E, bytes: sendBuf))
-
-            var replyBuf = [UInt8](repeating: 0, count: 12)
-            var result: (current: UInt16, max: UInt16)? = nil
-
-            let sendCount  = sendBuf.count
-            let replyCount = replyBuf.count
-
-            sendBuf.withUnsafeMutableBytes { sendRaw in
-                replyBuf.withUnsafeMutableBytes { replyRaw in
-                    guard let sp = sendRaw.baseAddress,
-                          let rp = replyRaw.baseAddress else { return }
-
+            var message = [0x51] + send
+            var reply = [UInt8](repeating: 0, count: replyLength)
+            let sent = message.withUnsafeMutableBytes { message in
+                reply.withUnsafeMutableBytes { reply in
                     var req = IOI2CRequest()
-                    req.commFlags           = 0
-                    req.sendAddress         = 0x6E
-                    req.sendTransactionType = IOOptionBits(kIOI2CSimpleTransactionType)
-                    req.sendSubAddress      = 0
-                    req.sendBuffer          = UInt(bitPattern: sp)
-                    req.sendBytes           = UInt32(sendCount)
-                    req.replyAddress        = 0x6F
-                    req.replyTransactionType = IOOptionBits(kIOI2CDDCciReplyTransactionType)
-                    req.replySubAddress     = 0
-                    req.replyBuffer         = UInt(bitPattern: rp)
-                    req.replyBytes          = UInt32(replyCount)
-                    req.minReplyDelay       = 50_000_000 // 50ms
-
-                    guard IOI2CSendRequest(conn, IOOptionBits(0), &req) == KERN_SUCCESS,
-                          req.result == KERN_SUCCESS else { return }
-
-                    let rb = replyRaw.bindMemory(to: UInt8.self)
-                    // Validate before trusting (see arm64Read): an ack is not a real reply.
-                    guard rb[0] == 0x6E, rb[2] == 0x02, rb[3] == 0x00, rb[4] == command else { return }
-                    guard self.ddcChecksum(destAddress: 0x50, bytes: Array(rb[0...9])) == rb[10] else { return }
-                    let maxVal = (UInt16(rb[6]) << 8) | UInt16(rb[7])
-                    let curVal = (UInt16(rb[8]) << 8) | UInt16(rb[9])
-                    guard maxVal > 0 || command == DDCInputSource.vcp else { return }
-                    result = (current: curVal, max: maxVal)
+                    req.sendAddress          = 0x6E
+                    req.sendTransactionType  = IOOptionBits(kIOI2CSimpleTransactionType)
+                    req.sendBuffer           = UInt(bitPattern: message.baseAddress)
+                    req.sendBytes            = UInt32(message.count)
+                    req.replyTransactionType = IOOptionBits(kIOI2CNoTransactionType)
+                    req.minReplyDelay        = delay
+                    if !reply.isEmpty {
+                        req.replyAddress         = 0x6F
+                        req.replyTransactionType = IOOptionBits(kIOI2CDDCciReplyTransactionType)
+                        req.replyBuffer          = UInt(bitPattern: reply.baseAddress)
+                        req.replyBytes           = UInt32(reply.count)
+                    }
+                    return IOI2CSendRequest(conn, IOOptionBits(0), &req) == KERN_SUCCESS && req.result == KERN_SUCCESS
                 }
             }
-            if let r = result { return r }
+            if sent, let answer = take(reply) { return answer }
         }
         return nil
     }

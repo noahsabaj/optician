@@ -9,11 +9,9 @@ struct DisplayMode: Identifiable, Equatable {
     let pixelHeight: Int
     let refreshRate: Double
     let isHiDPI: Bool
-    let isNative: Bool
     /// The variable-refresh member of a duplicate pair (VariableRefreshModes); shown as
     /// "Variable (up to NHz)" like System Settings.
     var isVariableRefresh: Bool = false
-    var ioDisplayModeID: Int32 { id }
 
     // MARK: - Display strings
 
@@ -27,56 +25,27 @@ struct DisplayMode: Identifiable, Equatable {
 
     // MARK: - Enumeration helpers
 
-    private static func nativePixelWidth(from rawModes: [CGDisplayMode]) -> Int {
-        rawModes.filter { $0.pixelWidth == $0.width }.map { $0.pixelWidth }.max()
-            ?? rawModes.map { $0.pixelWidth }.max() ?? 0
-    }
-
     static func availableModes(for displayID: CGDirectDisplayID) -> [DisplayMode] {
-        let options: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        guard let rawModes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode],
-              !rawModes.isEmpty else {
-            return []
-        }
-
-        let maxPixelWidth = nativePixelWidth(from: rawModes)
-        let variableIDs = variableModeIDs(for: displayID)
+        let rawModes = CGHelpers.allModes(of: displayID)
+        guard !rawModes.isEmpty else { return [] }
+        let records = cgsModeRecords(for: displayID)
+        let variableIDs = variableModeIDs(in: records, of: displayID)
 
         var seen = Set<Int32>()
-        var modes: [DisplayMode] = rawModes.compactMap { mode -> DisplayMode? in
-            let modeID = mode.ioDisplayModeID
-            guard seen.insert(modeID).inserted else { return nil }
-            guard mode.isUsableForDesktopGUI() else { return nil }
+        var modes = rawModes
+            .filter { seen.insert($0.ioDisplayModeID).inserted && $0.isUsableForDesktopGUI() }
+            .map { DisplayMode($0, variableIDs: variableIDs) }
 
-            let w = mode.width
-            let h = mode.height
-            let pw = mode.pixelWidth
-            let ph = mode.pixelHeight
-            let refresh = mode.refreshRate
-
-            return DisplayMode(
-                id: modeID,
-                width: w,
-                height: h,
-                pixelWidth: pw,
-                pixelHeight: ph,
-                refreshRate: refresh,
-                isHiDPI: pw > w,
-                isNative: pw >= maxPixelWidth,
-                isVariableRefresh: variableIDs.contains(modeID)
-            )
-        }
-
-        // Merge in every GPU-scaled HiDPI mode CG hides (cgsHiddenHiDPIModes): CGS carries these
-        // with no override, as BetterDisplay applies them.
-        let knownIDs = Set(modes.map { $0.id })
+        // Merge in every GPU-scaled HiDPI mode CG hides: CGS carries these with no override plist, as
+        // BetterDisplay applies them. Same id space as CG, so ResolutionService applies them via
+        // CGSConfigureDisplayMode: no override write, reconnect or blank.
         let nativeAR = DisplayModeGeometry.nativeAspect(from: rawModes.map {
             DisplayModeGeometry(width: $0.width, height: $0.height,
                                 pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight)
         })
-        modes += cgsHiddenHiDPIModes(for: displayID, excludingIDs: knownIDs,
-                                     maxPixelWidth: maxPixelWidth, nativeAspect: nativeAR,
-                                     variableIDs: variableIDs)
+        let knownIDs = Set(modes.map(\.id))
+        modes += records.filter { $0.isHiddenHiDPI(knownIDs: knownIDs, nativeAspect: nativeAR) }
+            .map { DisplayMode($0, variableIDs: variableIDs) }
 
         return modes.sorted { lhs, rhs in
             if lhs.width != rhs.width { return lhs.width > rhs.width }
@@ -88,17 +57,13 @@ struct DisplayMode: Identifiable, Equatable {
         }
     }
 
-    /// WindowServer's own per-mode VRR answer (the one System Settings shows). Through dlsym: a
-    /// private SkyLight call, absent on some macOS versions.
-    private static let isDisplayModeVRR: (@convention(c) (CGDirectDisplayID, Int32) -> Bool)? = {
-        guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-              let sym = dlsym(skyLight, "SLSIsDisplayModeVRR") else { return nil }
-        return unsafeBitCast(sym, to: (@convention(c) (CGDirectDisplayID, Int32) -> Bool).self)
-    }()
+    /// WindowServer's own per-mode VRR answer (the one System Settings shows). A private SkyLight
+    /// call, absent on some macOS versions.
+    private static let isDisplayModeVRR = privateSymbol(
+        PrivateFramework.skyLight, "SLSIsDisplayModeVRR", as: (@convention(c) (CGDirectDisplayID, Int32) -> Bool).self)
 
-    private static func variableModeIDs(for displayID: CGDirectDisplayID) -> Set<Int32> {
-        let isVRR = isDisplayModeVRR.map { call in { (id: Int32) in call(displayID, id) } }
-        return VariableRefreshModes.variableModeIDs(from: cgsModeRecords(for: displayID), isVRR: isVRR)
+    private static func variableModeIDs(in records: [VRRModeRecord], of displayID: CGDirectDisplayID) -> Set<Int32> {
+        VariableRefreshModes.variableModeIDs(from: records, isVRR: isDisplayModeVRR.map { call in { call(displayID, $0) } })
     }
 
     private static func cgsModeRecords(for displayID: CGDirectDisplayID) -> [VRRModeRecord] {
@@ -116,66 +81,24 @@ struct DisplayMode: Identifiable, Equatable {
         return out
     }
 
-    /// GPU-scaled HiDPI modes CG omits; the private CGS list carries them with no override plist.
-    /// Same id space as CG, so ResolutionService applies them via CGSConfigureDisplayMode: no
-    /// override write, reconnect or blank.
-    private static func cgsHiddenHiDPIModes(for displayID: CGDirectDisplayID,
-                                            excludingIDs known: Set<Int32>,
-                                            maxPixelWidth: Int,
-                                            nativeAspect: Double,
-                                            variableIDs: Set<Int32>) -> [DisplayMode] {
-        var count: Int32 = 0
-        guard CGSGetNumberOfDisplayModes(displayID, &count) == .success, count > 0 else { return [] }
-        let length = Int32(MemoryLayout<CGSDisplayModeDescription>.size)
-
-        var out: [DisplayMode] = []
-        for i in 0..<count {
-            var d = CGSDisplayModeDescription()
-            guard CGSGetDisplayModeDescriptionOfLength(displayID, i, &d, length) == .success else { continue }
-            if d.flags & 0x40000000 != 0 { continue }   // macOS-unusable (isUsableForDesktopGUI == false)
-            guard d.density >= 1.5 else { continue }      // HiDPI (2x backing) only
-            let id = Int32(bitPattern: d.modeNumber)
-            if known.contains(id) { continue }            // already surfaced by CG
-            let w = Int(d.width), h = Int(d.height)
-            // Panel aspect only: CGS also lists off-aspect HiDPI modes (4:3 on 16:9) that render
-            // pillar-boxed; drop them, like the built-in notch filter.
-            if nativeAspect > 0, abs(Double(w) / Double(h) - nativeAspect) / nativeAspect >= 0.02 { continue }
-            let pw = Int((Float(d.width) * d.density).rounded())
-            let ph = Int((Float(d.height) * d.density).rounded())
-            out.append(DisplayMode(id: id, width: w, height: h,
-                                   pixelWidth: pw, pixelHeight: ph,
-                                   refreshRate: Double(d.freq),
-                                   isHiDPI: pw > w, isNative: pw >= maxPixelWidth,
-                                   isVariableRefresh: variableIDs.contains(id)))
+    static func currentMode(for displayID: CGDirectDisplayID) -> DisplayMode? {
+        CGDisplayCopyDisplayMode(displayID).map {
+            DisplayMode($0, variableIDs: variableModeIDs(in: cgsModeRecords(for: displayID), of: displayID))
         }
-        return out
+    }
+}
+
+private extension DisplayMode {
+    init(_ mode: CGDisplayMode, variableIDs: Set<Int32>) {
+        self.init(id: mode.ioDisplayModeID, width: mode.width, height: mode.height,
+                  pixelWidth: mode.pixelWidth, pixelHeight: mode.pixelHeight, refreshRate: mode.refreshRate,
+                  isHiDPI: mode.pixelWidth > mode.width, isVariableRefresh: variableIDs.contains(mode.ioDisplayModeID))
     }
 
-    static func currentMode(for displayID: CGDirectDisplayID) -> DisplayMode? {
-        guard let mode = CGDisplayCopyDisplayMode(displayID) else { return nil }
-
-        let options: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        let allModes = (CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode]) ?? []
-        let maxPixelWidth = nativePixelWidth(from: allModes)
-
-        let w = mode.width
-        let h = mode.height
-        let pw = mode.pixelWidth
-        let ph = mode.pixelHeight
-        let refresh = mode.refreshRate
-        let modeID = mode.ioDisplayModeID
-        let variableIDs = variableModeIDs(for: displayID)
-
-        return DisplayMode(
-            id: modeID,
-            width: w,
-            height: h,
-            pixelWidth: pw,
-            pixelHeight: ph,
-            refreshRate: refresh,
-            isHiDPI: pw > w,
-            isNative: pw >= maxPixelWidth,
-            isVariableRefresh: variableIDs.contains(modeID)
-        )
+    init(_ record: VRRModeRecord, variableIDs: Set<Int32>) {
+        let pixelWidth = Int((Float(record.width) * record.density).rounded())
+        self.init(id: record.id, width: record.width, height: record.height, pixelWidth: pixelWidth,
+                  pixelHeight: Int((Float(record.height) * record.density).rounded()), refreshRate: Double(record.freq),
+                  isHiDPI: pixelWidth > record.width, isVariableRefresh: variableIDs.contains(record.id))
     }
 }

@@ -52,7 +52,7 @@ enum PanelOpenGuard {
         didSet { if suppressAutoDismiss { suppressGeneration &+= 1 } }
     }
     /// Bumped per suppression window so a delayed reset from an older one can't clear a newer one.
-    static var suppressGeneration = 0
+    private static var suppressGeneration = 0
     /// Ignore bare resign-key dismissals until this instant: WindowServer steals key focus briefly after some
     /// settle operations.
     static var resignKeyGraceUntil = Date.distantPast
@@ -62,6 +62,20 @@ enum PanelOpenGuard {
     /// True while an in-panel confirmation alert shows, so a resign-key can't tear the panel down
     /// mid-decision.
     static var isConfirmationActive = false
+
+    /// Suppresses auto-dismiss now, and until `seconds` after the returned closure runs: a system dialog gives the
+    /// key focus back late. The late reset leaves a window that opened since alone (a caller can wrap a whole soft
+    /// reconnect in one).
+    static func holdOff(for seconds: Double) -> @MainActor () -> Void {
+        suppressAutoDismiss = true
+        let generation = suppressGeneration
+        return {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if suppressGeneration == generation { suppressAutoDismiss = false }
+            }
+        }
+    }
 }
 
 @MainActor
@@ -568,9 +582,9 @@ struct DisplayRowView: View {
         busy = true
         errors.clear(display.displayUUID)
         Task { @MainActor in
-            let result = await toggleService.disconnect(display)
-            displayManager.refreshDisplays()
-            if case .failure(let err) = result { errors.show(err.description, for: display.displayUUID) }
+            if case .failure(let err) = await displayManager.disconnect(display) {
+                errors.show(err.description, for: display.displayUUID)
+            }
             busy = false
         }
     }

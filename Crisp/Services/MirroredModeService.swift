@@ -41,7 +41,7 @@ final class MirroredModeService: ObservableObject {
     /// A stop has no real mode: a negative id marks it, and `switchTo` routes it here.
     static func stopMode(width: Int, height: Int) -> DisplayMode {
         DisplayMode(id: -Int32(width), width: width, height: height, pixelWidth: width * 2, pixelHeight: height * 2,
-                    refreshRate: 0, isHiDPI: true, isNative: false)
+                    refreshRate: 0, isHiDPI: true)
     }
 
     // MARK: - Apply / Restore
@@ -145,7 +145,7 @@ final class MirroredModeService: ObservableObject {
         }
         active.removeValue(forKey: physicalID)
         activePhysicalIDs.remove(physicalID)
-        await waitForDisplayOffline(vdID)
+        await ReconfigEvents.shared.waitUntilOffline(vdID)
         return true
     }
 
@@ -194,11 +194,9 @@ final class MirroredModeService: ObservableObject {
 
     func teardownAll() {
         for physicalID in active.keys {
-            var config: CGDisplayConfigRef?
-            guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { continue }
-            CGConfigureDisplayMirrorOfDisplay(cfg, physicalID, kCGNullDirectDisplay)
-            if CGCompleteDisplayConfiguration(cfg, .forSession) != .success {
-                CGCancelDisplayConfiguration(cfg)
+            _ = CGHelpers.transaction(.forSession) { config in
+                CGConfigureDisplayMirrorOfDisplay(config, physicalID, kCGNullDirectDisplay)
+                return true
             }
         }
         active.removeAll()
@@ -217,28 +215,8 @@ final class MirroredModeService: ObservableObject {
 
         // Registration pops macOS's picker, which trips the panel's auto-dismiss (as in
         // VirtualDisplayService.create).
-        PanelOpenGuard.suppressAutoDismiss = true
-        defer {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                PanelOpenGuard.suppressAutoDismiss = false
-            }
-        }
-
-        let descriptor = CGVirtualDisplayDescriptor()
-        let mm = CGDisplayScreenSize(display.displayID)
-        descriptor.sizeInMillimeters = mm.width > 0 ? mm
-            : CGSize(width: Double(nativeW) / 110.0 * 25.4, height: Double(nativeH) / 110.0 * 25.4)
-        descriptor.maxPixelsWide = UInt32(nativeW * 2)
-        descriptor.maxPixelsHigh = UInt32(nativeH * 2)
-        // A distinct name in system UI (Control Center, Extend picker) reads as a feature, a duplicate
-        // "Name (2)" as a glitch.
-        descriptor.name = String(localized: "\(display.name) (Crisp)")
-        descriptor.vendorID = VirtualDisplayService.crispVirtualVendorID
-        // Stable per monitor; two identical monitors mirroring at once would collide (accepted edge).
-        let panelIdentity = display.vendorNumber ^ display.modelNumber
-        descriptor.productID = panelIdentity != 0 ? panelIdentity : 0x4D52
-        descriptor.serialNum = Self.mirrorSerialMarker
+        let release = PanelOpenGuard.holdOff(for: 1.5)
+        defer { release() }
 
         var stops = Self.beyondCapStops(for: display)
         if !stops.contains(where: { $0.width == mustInclude.width && $0.height == mustInclude.height }) {
@@ -252,70 +230,52 @@ final class MirroredModeService: ObservableObject {
 
         // Declares BOTH the 2x backing and half-size pixel mode per stop; backing-only
         // twins enumerate but fail every apply (verified on a 5K2K panel).
-        var modes: [CGVirtualDisplayMode] = []
-        for stop in stops where stop.width >= 1 && stop.height >= 1 {
-            modes.append(CGVirtualDisplayMode(width: UInt(stop.width * 2),
-                                              height: UInt(stop.height * 2),
-                                              refreshRate: rate))
-            modes.append(CGVirtualDisplayMode(width: UInt(stop.width),
-                                              height: UInt(stop.height),
-                                              refreshRate: rate))
+        let modes = stops.filter { $0.width >= 1 && $0.height >= 1 }.flatMap { stop in
+            [2, 1].map { VirtualDisplayService.mode(stop.width * $0, stop.height * $0, rate: rate) }
         }
         guard !modes.isEmpty else {
             Self.log.error("createMirrorVirtual: no beyond-cap stops (native \(nativeW)x\(nativeH))")
             return nil
         }
 
-        let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = true
-        settings.modes = modes
-
-        guard let virtualDisplay = CGVirtualDisplay(descriptor: descriptor) else {
-            Self.log.error("createMirrorVirtual: CGVirtualDisplay init returned nil")
+        let mm = CGDisplayScreenSize(display.displayID)
+        // Stable per monitor; two identical monitors mirroring at once would collide (accepted edge).
+        let panelIdentity = display.vendorNumber ^ display.modelNumber
+        do {
+            let virtualDisplay = try await VirtualDisplayService.build(
+                // A distinct name in system UI (Control Center, Extend picker) reads as a feature, a duplicate
+                // "Name (2)" as a glitch.
+                name: String(localized: "\(display.name) (Crisp)"),
+                width: nativeW * 2, height: nativeH * 2,
+                millimeters: mm.width > 0 ? mm : VirtualDisplayService.millimeters(nativeW, nativeH),
+                productID: panelIdentity != 0 ? panelIdentity : 0x4D52, serialNumber: Self.mirrorSerialMarker,
+                hiDPI: true, modes: modes)
+            Self.log.info("createMirrorVirtual: virtual \(virtualDisplay.displayID) up, \(modes.count) modes declared")
+            return virtualDisplay
+        } catch {
+            Self.log.error("createMirrorVirtual: \(error.reason, privacy: .public)")
             return nil
         }
-        let vd = virtualDisplay
-        let s = settings
-        let applied: Bool = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            vd.apply(s)
-        }
-        guard applied, virtualDisplay.displayID != kCGNullDirectDisplay else {
-            Self.log.error("createMirrorVirtual: applySettings \(applied ? "ok but null displayID" : "failed") (\(modes.count) modes)")
-            return nil
-        }
-        Self.log.info("createMirrorVirtual: virtual \(virtualDisplay.displayID) up, \(modes.count) modes declared")
-        return virtualDisplay
     }
 
     // MARK: - Helpers
 
     /// Retries while WindowServer enumerates the fresh display; prefers the highest refresh rate.
     private func setLooksLike(width: Int, height: Int, on virtualID: CGDirectDisplayID) async -> Bool {
-        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+        let isTwin = { (mode: CGDisplayMode) in mode.width == width && mode.height == height && mode.pixelWidth == width * 2 }
         for attempt in 0..<10 {
             if attempt > 0 {
                 await ReconfigEvents.shared.next(for: virtualID,
                                                  matching: [.setModeFlag, .addFlag], timeout: 0.4)
             }
-            if let cur = CGDisplayCopyDisplayMode(virtualID),
-               cur.width == width, cur.height == height, cur.pixelWidth == width * 2 { return true }
-            guard let modes = CGDisplayCopyAllDisplayModes(virtualID, options) as? [CGDisplayMode],
-                  let target = modes.filter({
-                      $0.width == width && $0.height == height && $0.pixelWidth == width * 2
-                  }).max(by: { $0.refreshRate < $1.refreshRate })
-            else { continue }
+            if let cur = CGDisplayCopyDisplayMode(virtualID), isTwin(cur) { return true }
+            guard let target = CGHelpers.allModes(of: virtualID).filter(isTwin)
+                .max(by: { $0.refreshRate < $1.refreshRate }) else { continue }
             if await ResolutionService.applyModeSync(target, on: virtualID) { return true }
         }
         // Distinguish "twin never enumerated" from "apply kept failing".
-        let options2 = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
-        let seen = (CGDisplayCopyAllDisplayModes(virtualID, options2) as? [CGDisplayMode]) ?? []
-        let hasTwin = seen.contains { $0.width == width && $0.height == height && $0.pixelWidth == width * 2 }
-        Self.log.error("setLooksLike \(width)x\(height) on \(virtualID): gave up after 10 attempts, \(seen.count) modes enumerated, HiDPI twin \(hasTwin ? "present (apply failed)" : "never minted")")
+        let seen = CGHelpers.allModes(of: virtualID)
+        Self.log.error("setLooksLike \(width)x\(height) on \(virtualID): gave up after 10 attempts, \(seen.count) modes enumerated, HiDPI twin \(seen.contains(where: isTwin) ? "present (apply failed)" : "never minted")")
         return false
-    }
-
-    private func waitForDisplayOffline(_ displayID: CGDirectDisplayID) async {
-        guard CGHelpers.onlineDisplays().contains(displayID) else { return }
-        await ReconfigEvents.shared.next(for: displayID, matching: .removeFlag, timeout: 1.5)
     }
 }

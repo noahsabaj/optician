@@ -126,4 +126,26 @@ final class VariableRefreshModesTests: XCTestCase {
     func testEmptyInputProducesNothing() {
         XCTAssertEqual(VariableRefreshModes.variableModeIDs(from: []), [])
     }
+
+    // MARK: - HiDPI modes CG hides
+
+    private let wide = 16.0 / 9.0
+
+    func testAHiddenHiDPIModeOfThePanelsShapeIsAdded() {
+        XCTAssertTrue(record(700, 1920, 1080, freq: 144, density: 2).isHiddenHiDPI(knownIDs: [1, 2], nativeAspect: wide))
+    }
+
+    func testAModeThatIsListedUnusableOrNotHiDPIIsNotAdded() {
+        XCTAssertFalse(record(700, 1920, 1080, freq: 144, density: 2).isHiddenHiDPI(knownIDs: [700], nativeAspect: wide))
+        XCTAssertFalse(record(700, 1920, 1080, freq: 144, density: 2, flags: 0x4000_0001)
+            .isHiddenHiDPI(knownIDs: [], nativeAspect: wide))
+        XCTAssertFalse(record(700, 1920, 1080, freq: 144).isHiddenHiDPI(knownIDs: [], nativeAspect: wide))
+    }
+
+    /// 4:3 on a 16:9 panel renders pillar-boxed. With no known aspect the shape says nothing.
+    func testTheShapeCountsOnlyWhenThePanelsIsKnown() {
+        let boxed = record(700, 1280, 960, freq: 60, density: 2)
+        XCTAssertFalse(boxed.isHiddenHiDPI(knownIDs: [], nativeAspect: wide))
+        XCTAssertTrue(boxed.isHiddenHiDPI(knownIDs: [], nativeAspect: 0))
+    }
 }

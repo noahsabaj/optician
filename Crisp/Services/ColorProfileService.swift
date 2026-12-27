@@ -3,34 +3,43 @@ import CoreGraphics
 @preconcurrency import ColorSync
 
 struct ICCProfile: Identifiable, Equatable {
-    let id: UUID
+    let id = UUID()
     let name: String
     let path: URL
-    let colorSpaceType: String  // "RGB", "CMYK", "Gray", etc.
-    let deviceClass: String
-
     /// Safe to assign as a display's ColorSync profile: only RGB monitor ("mntr") or working-space ("spac")
     /// profiles. Printer, scanner, CMYK and LUT profiles crash WindowServer building the display transform
-    /// (Safe Mode to recover), so never offer them.
-    var isDisplayProfile: Bool {
-        colorSpaceType == "RGB" && (deviceClass == "mntr" || deviceClass == "spac")
-    }
+    /// (Safe Mode to recover), so never offer them. A file that cannot be read is none either.
+    let isDisplayProfile: Bool
 
-    init(name: String, path: URL, colorSpaceType: String, deviceClass: String) {
-        self.id = UUID()
-        self.name = name
-        self.path = path
-        self.colorSpaceType = colorSpaceType
-        self.deviceClass = deviceClass
-    }
-
-    init?(url: URL) {
-        guard let profile = ColorProfileService.makeProfile(from: url) else { return nil }
-        self = profile
+    init(url: URL) {
+        let profile = ColorSyncProfileCreateWithURL(url as CFURL, nil)?.takeRetainedValue()
+        name = profile.flatMap(Self.description) ?? url.deletingPathExtension().lastPathComponent
+        path = url
+        let header = profile.flatMap(Self.headerSignatures)
+        isDisplayProfile = header?.colorSpace == "RGB" && ["mntr", "spac"].contains(header?.deviceClass)
     }
 
     static func == (lhs: ICCProfile, rhs: ICCProfile) -> Bool {
         lhs.path == rhs.path
+    }
+
+    static func description(of profile: ColorSyncProfile) -> String? {
+        ColorSyncProfileCopyDescriptionString(profile)?.takeRetainedValue() as String?
+    }
+
+    /// Reads the ICC header's device-class (bytes 12-15) and data-color-space (16-19) signatures, e.g.
+    /// ("mntr", "RGB"); empty when not printable ASCII, nil if the header is short.
+    private static func headerSignatures(of profile: ColorSyncProfile) -> (deviceClass: String, colorSpace: String)? {
+        guard let data = ColorSyncProfileCopyHeader(profile)?.takeRetainedValue() as Data?, data.count >= 20 else { return nil }
+        func sig(_ range: Range<Int>) -> String {
+            // 4CC fields come back host-endian, so on a little-endian Mac their bytes are
+            // reversed ("rtnm" for "mntr"); reverse to recover the ASCII signature.
+            let bytes = Array([UInt8](data[range]).reversed())
+            guard bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }),
+                  let str = String(bytes: bytes, encoding: .ascii) else { return "" }
+            return str.trimmingCharacters(in: .whitespaces)
+        }
+        return (sig(12..<16), sig(16..<20))
     }
 }
 
@@ -42,7 +51,7 @@ final class ColorProfileService: @unchecked Sendable {
 
     /// Display-assignable ICC profiles for `displayUUID`, matching macOS's own Displays list: standard RGB
     /// profiles plus only this display's factory profile.
-    func enumerateProfiles(for displayUUID: String) async -> [ICCProfile] {
+    private func enumerateProfiles(for displayUUID: String) async -> [ICCProfile] {
         await Task.detached(priority: .userInitiated) {
             var profiles: [ICCProfile] = []
             let searchURLs: [URL] = [
@@ -67,9 +76,7 @@ final class ColorProfileService: @unchecked Sendable {
                     let ext = url.pathExtension.lowercased()
                     guard ext == "icc" || ext == "icm" else { continue }
                     seenPaths.insert(url)
-                    if let profile = Self.makeProfileImpl(from: url) {
-                        profiles.append(profile)
-                    }
+                    profiles.append(ICCProfile(url: url))
                 }
             }
 
@@ -88,62 +95,13 @@ final class ColorProfileService: @unchecked Sendable {
         }.value
     }
 
-    static func makeProfile(from url: URL) -> ICCProfile? {
-        makeProfileImpl(from: url)
-    }
-
-    private static func makeProfileImpl(from url: URL) -> ICCProfile? {
-        let name: String
-        let csType: String
-        let deviceClass: String
-
-        if let rawProfile = ColorSyncProfileCreateWithURL(url as CFURL, nil) {
-            let profile = rawProfile.takeRetainedValue()
-            if let rawDesc = ColorSyncProfileCopyDescriptionString(profile) {
-                name = rawDesc.takeRetainedValue() as String
-            } else {
-                name = url.deletingPathExtension().lastPathComponent
-            }
-            let sigs = headerSignatures(from: profile)
-            csType = friendlyColorSpace(sigs.colorSpace)
-            deviceClass = sigs.deviceClass
-        } else {
-            name = url.deletingPathExtension().lastPathComponent
-            csType = "RGB"
-            deviceClass = ""  // unreadable header -> treated as non-display, filtered out
-        }
-
-        return ICCProfile(name: name, path: url, colorSpaceType: csType, deviceClass: deviceClass)
-    }
-
-    /// Reads the ICC header's device-class (bytes 12-15) and data-color-space (16-19) signatures, e.g.
-    /// ("mntr", "RGB"); empty if the header is short or not printable ASCII.
-    private static func headerSignatures(from profile: ColorSyncProfile) -> (deviceClass: String, colorSpace: String) {
-        guard let rawData = ColorSyncProfileCopyHeader(profile) else { return ("", "") }
-        let data = rawData.takeRetainedValue() as Data
-        guard data.count >= 20 else { return ("", "") }
-        func sig(_ range: Range<Int>) -> String {
-            // 4CC fields come back host-endian, so on a little-endian Mac their bytes are
-            // reversed ("rtnm" for "mntr"); reverse to recover the ASCII signature.
-            let bytes = Array([UInt8](data[range]).reversed())
-            guard bytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }),
-                  let str = String(bytes: bytes, encoding: .ascii) else { return "" }
-            return str.trimmingCharacters(in: .whitespaces)
-        }
-        return (sig(12..<16), sig(16..<20))
-    }
-
-    private static func friendlyColorSpace(_ sig: String) -> String {
-        // ICC data-color-space signatures are case-sensitive: Lab is "Lab", not "LAB".
-        // Unknown spaces must NOT masquerade as "RGB", isDisplayProfile keys on it.
-        switch sig {
-        case "RGB":  return "RGB"
-        case "CMYK": return "CMYK"
-        case "GRAY": return "Gray"
-        case "Lab":  return "Lab"
-        case "XYZ":  return "XYZ"
-        default:     return sig.isEmpty ? "Unknown" : sig
-        }
+    /// What a display can be given and which of it is in use, matched by path: the registry URL and FileManager's can
+    /// differ in percent-encoding, and a selection shows unset unless the path matches.
+    @MainActor
+    func profiles(for display: DisplayInfo) async -> (list: [ICCProfile], selected: URL?) {
+        let list = await enumerateProfiles(for: display.displayUUID)
+        let current = currentProfileURL(for: display.displayID)
+        return (list, list.first { $0.path.path == current?.path }?.path ?? current)
     }
 
     // MARK: - Current Color Info
@@ -152,13 +110,8 @@ final class ColorProfileService: @unchecked Sendable {
         // CGColorSpace.name exists only for named system spaces; a display's
         // space is an unnamed ICC profile, so ask ColorSync for the profile
         // description (the name System Settings shows, e.g. "Color LCD").
-        if let raw = ColorSyncProfileCreateWithDisplayID(displayID) {
-            let profile = raw.takeRetainedValue()
-            if let rawDesc = ColorSyncProfileCopyDescriptionString(profile) {
-                let desc = rawDesc.takeRetainedValue() as String
-                if !desc.isEmpty { return desc }
-            }
-        }
+        if let profile = ColorSyncProfileCreateWithDisplayID(displayID)?.takeRetainedValue(),
+           let desc = ICCProfile.description(of: profile), !desc.isEmpty { return desc }
         let colorSpace = CGDisplayCopyColorSpace(displayID)
         guard let cfName = colorSpace.name else { return "Unknown" }
         return humanReadable(cfName as String)
@@ -181,34 +134,31 @@ final class ColorProfileService: @unchecked Sendable {
 
     // MARK: - Current Profile URL
 
+    /// How ColorSync names a display. kColorSyncDisplayDeviceClass and kColorSyncDeviceDefaultProfileID are
+    /// Unmanaged<CFString>? in the current SDK; takeUnretainedValue() borrows them.
+    private func device(of displayID: CGDirectDisplayID) -> (uuid: CFUUID, deviceClass: CFString, profileKey: CFString)? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
+              let deviceClass = kColorSyncDisplayDeviceClass?.takeUnretainedValue(),
+              let profileKey = kColorSyncDeviceDefaultProfileID?.takeUnretainedValue() else { return nil }
+        return (uuid, deviceClass, profileKey)
+    }
+
     func currentProfileURL(for displayID: CGDirectDisplayID) -> URL? {
-        guard let rawUUID = CGDisplayCreateUUIDFromDisplayID(displayID) else { return nil }
-        let uuid = rawUUID.takeRetainedValue()
-
-        guard let deviceClass = kColorSyncDisplayDeviceClass?.takeUnretainedValue(),
-              let profileIDKey = kColorSyncDeviceDefaultProfileID?.takeUnretainedValue()
+        guard let device = device(of: displayID),
+              let info = ColorSyncDeviceCopyDeviceInfo(device.deviceClass, device.uuid)?.takeRetainedValue() as NSDictionary?
         else { return nil }
-
-        guard let rawInfo = ColorSyncDeviceCopyDeviceInfo(deviceClass, uuid) else { return nil }
-        let info = rawInfo.takeRetainedValue() as NSDictionary
 
         // Active mode key from FactoryProfiles[DeviceDefaultProfileID]: a String on some displays ("HDMI
         // HD"), a Number on others (the built-in registers mode 1), so keep it opaque.
         let factoryProfiles = info["FactoryProfiles"] as? NSDictionary
-        guard let activeMode = factoryProfiles?[profileIDKey] else { return nil }
+        guard let activeMode = factoryProfiles?[device.profileKey] else { return nil }
 
-        if let customProfiles = info["CustomProfiles"] as? NSDictionary,
-           let value = customProfiles[activeMode] {
+        let custom = (info["CustomProfiles"] as? NSDictionary)?[activeMode]
+        let factory = (factoryProfiles?[activeMode] as? NSDictionary)?["DeviceProfileURL"]
+        for value in [custom, factory] {
             if let url = value as? NSURL { return url as URL }
             if let str = value as? String { return URL(string: str) }
         }
-
-        if let modeDict = factoryProfiles?[activeMode] as? NSDictionary,
-           let value = modeDict["DeviceProfileURL"] {
-            if let url = value as? NSURL { return url as URL }
-            if let str = value as? String { return URL(string: str) }
-        }
-
         return nil
     }
 
@@ -216,25 +166,8 @@ final class ColorProfileService: @unchecked Sendable {
 
     @discardableResult
     func setProfile(_ profile: ICCProfile, for displayID: CGDirectDisplayID) -> Bool {
-        guard profile.isDisplayProfile else {
-            return false
-        }
-
-        guard let rawUUID = CGDisplayCreateUUIDFromDisplayID(displayID) else { return false }
-        let uuid = rawUUID.takeRetainedValue()
-
-        // kColorSyncDisplayDeviceClass and kColorSyncDeviceDefaultProfileID are
-        // Unmanaged<CFString>? in the current SDK; use takeUnretainedValue() to borrow them.
-        guard let deviceClass = kColorSyncDisplayDeviceClass?.takeUnretainedValue(),
-              let profileIDKey = kColorSyncDeviceDefaultProfileID?.takeUnretainedValue()
-        else { return false }
-
-        let profileInfo: NSDictionary = [profileIDKey: profile.path as NSURL]
-
-        return ColorSyncDeviceSetCustomProfiles(
-            deviceClass,
-            uuid,
-            profileInfo as CFDictionary
-        )
+        guard profile.isDisplayProfile, let device = device(of: displayID) else { return false }
+        let profileInfo: NSDictionary = [device.profileKey: profile.path as NSURL]
+        return ColorSyncDeviceSetCustomProfiles(device.deviceClass, device.uuid, profileInfo as CFDictionary)
     }
 }

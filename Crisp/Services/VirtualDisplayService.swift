@@ -85,15 +85,19 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
         activeConfigIDs.contains(configID)
     }
 
-    /// The UUID a preset stores: WindowServer gives a virtual display a random UUID on Apple Silicon, so
-    /// Crisp's is stored by config identity.
+    var inactiveConfigs: [VirtualDisplayConfig] { configs.filter { !isActive($0.id) } }
+
+    /// By vendor, product and serial, never by UUID: WindowServer gives a virtual display a random one on Apple
+    /// Silicon.
+    private func config(of displayID: CGDirectDisplayID) -> VirtualDisplayConfig? {
+        guard CGDisplayVendorNumber(displayID) == Self.crispVirtualVendorID else { return nil }
+        let product = CGDisplayModelNumber(displayID), serial = CGDisplaySerialNumber(displayID)
+        return configs.first { $0.productID == product && $0.serialNumber == serial }
+    }
+
+    /// The UUID a preset stores: a virtual display's comes from its config.
     func presetUUID(of display: DisplayInfo) -> String {
-        let id = display.displayID
-        guard CGDisplayVendorNumber(id) == Self.crispVirtualVendorID,
-              let config = configs.first(where: {
-                  $0.productID == CGDisplayModelNumber(id) && $0.serialNumber == CGDisplaySerialNumber(id)
-              }) else { return display.displayUUID }
-        return config.displayUUID
+        config(of: display.displayID)?.displayUUID ?? display.displayUUID
     }
 
     func isVirtualDisplay(_ displayID: CGDirectDisplayID) -> Bool {
@@ -104,10 +108,7 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
     }
 
     func configuredRefreshRate(for displayID: CGDirectDisplayID) -> Double? {
-        guard CGDisplayVendorNumber(displayID) == Self.crispVirtualVendorID else { return nil }
-        let product = CGDisplayModelNumber(displayID)
-        let serial = CGDisplaySerialNumber(displayID)
-        return configs.first(where: { $0.productID == product && $0.serialNumber == serial })?.refreshRate
+        config(of: displayID)?.refreshRate
     }
 
     func applyConfiguredRefreshRate(for displayID: CGDirectDisplayID) async {
@@ -123,79 +124,27 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
 
     // MARK: - Create / Destroy
 
-    /// Descriptor build and CGVirtualDisplay init run on the main actor (the API requires it); only `apply`
-    /// runs off-main, since it can block on WindowServer IPC. See docs/display-notes.md
-    /// (VirtualDisplayService.create).
     @discardableResult
     func create(config: VirtualDisplayConfig) async -> Bool {
         // A stored size comes from defaults; a negative or huge one trapped here at every launch.
-        guard let pixelsWide = UInt32(exactly: config.width), let pixelsHigh = UInt32(exactly: config.height),
-              pixelsWide > 0, pixelsHigh > 0 else { return false }
+        guard UInt32(exactly: config.width) ?? 0 > 0, UInt32(exactly: config.height) ?? 0 > 0 else { return false }
         // Registration pops macOS's own "what to show" picker, which steals key focus and
         // would trip the panel's auto-dismiss; harmless at launch since the panel isn't open then.
-        PanelOpenGuard.suppressAutoDismiss = true
-        defer {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                PanelOpenGuard.suppressAutoDismiss = false
-            }
-        }
+        let release = PanelOpenGuard.holdOff(for: 1.5)
+        defer { release() }
 
-        let w = config.width
-        let h = config.height
-        let hiDPI = config.hiDPI
-
-        let descriptor = CGVirtualDisplayDescriptor()
-        let ppi: Double = 110.0
-        descriptor.sizeInMillimeters = CGSize(
-            width: Double(w) / ppi * 25.4,
-            height: Double(h) / ppi * 25.4
-        )
-        descriptor.maxPixelsWide = pixelsWide
-        descriptor.maxPixelsHigh = pixelsHigh
-        descriptor.name = config.name.isEmpty ? String(localized: "Crisp Virtual") : config.name
-        descriptor.vendorID = Self.crispVirtualVendorID  // must be non-zero or init returns nil
-        // Unique per config and stable across recreations: macOS keys per-display settings (including "what
-        // to show") on this identity.
-        descriptor.productID = config.productID
-        descriptor.serialNum = config.serialNumber
-        // DO NOT set queue or color primaries: not needed, and may interfere with creation.
-
-        guard let virtualDisplay = CGVirtualDisplay(descriptor: descriptor) else {
-            return false
-        }
-
-        let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = hiDPI
-
-        var modes: [CGVirtualDisplayMode] = []
-        let refreshRates = [config.refreshRate] + Self.refreshRateOptions.filter { $0 != config.refreshRate }
-        for rate in refreshRates {
-            modes.append(CGVirtualDisplayMode(width: UInt(w), height: UInt(h), refreshRate: rate))
-        }
-        if hiDPI {
-            let hw = w / 2, hh = h / 2
-            if hw >= 1, hh >= 1 {
-                for rate in refreshRates {
-                    modes.append(CGVirtualDisplayMode(width: UInt(hw), height: UInt(hh), refreshRate: rate))
-                }
-            }
-            let qw = w / 4, qh = h / 4
-            if qw >= 1, qh >= 1 {
-                for rate in refreshRates {
-                    modes.append(CGVirtualDisplayMode(width: UInt(qw), height: UInt(qh), refreshRate: rate))
-                }
-            }
-        }
-        settings.modes = modes
-
-        let vd = virtualDisplay
-        let s = settings
-        let applyResult: Bool = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            vd.apply(s)
-        }
-        guard applyResult else { return false }
-        guard virtualDisplay.displayID != kCGNullDirectDisplay else { return false }
+        let rates = [config.refreshRate] + Self.refreshRateOptions.filter { $0 != config.refreshRate }
+        let modes = (config.hiDPI ? [1, 2, 4] : [1])
+            .map { (width: config.width / $0, height: config.height / $0) }
+            .filter { $0.width >= 1 && $0.height >= 1 }
+            .flatMap { size in rates.map { Self.mode(size.width, size.height, rate: $0) } }
+        guard let virtualDisplay = try? await Self.build(
+            name: config.name.isEmpty ? String(localized: "Crisp Virtual") : config.name,
+            width: config.width, height: config.height,
+            // Unique per config and stable across recreations: macOS keys per-display settings (including "what
+            // to show") on this identity.
+            productID: config.productID, serialNumber: config.serialNumber,
+            hiDPI: config.hiDPI, modes: modes) else { return false }
 
         activeDisplayObjects[config.id] = virtualDisplay
         activeConfigIDs.insert(config.id)
@@ -204,31 +153,65 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
         return true
     }
 
+    struct BuildFailure: Error { let reason: String }
+
+    /// Descriptor build and CGVirtualDisplay init run on the main actor (the API requires it); only `apply`
+    /// runs off-main, since it can block on WindowServer IPC. See docs/display-notes.md
+    /// (VirtualDisplayService.create).
+    static func build(
+        name: String, width: Int, height: Int, millimeters: CGSize? = nil,
+        productID: UInt32, serialNumber: UInt32, hiDPI: Bool, modes: [CGVirtualDisplayMode]
+    ) async throws(BuildFailure) -> CGVirtualDisplay {
+        let descriptor = CGVirtualDisplayDescriptor()
+        descriptor.sizeInMillimeters = millimeters ?? Self.millimeters(width, height)
+        descriptor.maxPixelsWide = UInt32(width)
+        descriptor.maxPixelsHigh = UInt32(height)
+        descriptor.name = name
+        descriptor.vendorID = crispVirtualVendorID  // must be non-zero or init returns nil
+        descriptor.productID = productID
+        descriptor.serialNum = serialNumber
+        // DO NOT set queue or color primaries: not needed, and may interfere with creation.
+        guard let virtualDisplay = CGVirtualDisplay(descriptor: descriptor) else {
+            throw BuildFailure(reason: "CGVirtualDisplay init returned nil")
+        }
+
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = hiDPI
+        settings.modes = modes
+        let applied = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) { virtualDisplay.apply(settings) }
+        guard applied, virtualDisplay.displayID != kCGNullDirectDisplay else {
+            throw BuildFailure(reason: "applySettings \(applied ? "ok but null displayID" : "failed") (\(modes.count) modes)")
+        }
+        return virtualDisplay
+    }
+
+    static func mode(_ width: Int, _ height: Int, rate: Double) -> CGVirtualDisplayMode {
+        CGVirtualDisplayMode(width: UInt(width), height: UInt(height), refreshRate: rate)
+    }
+
+    /// The physical size of a real panel of that resolution, at 110 PPI.
+    static func millimeters(_ width: Int, _ height: Int) -> CGSize {
+        CGSize(width: Double(width) / 110 * 25.4, height: Double(height) / 110 * 25.4)
+    }
+
     /// Sets the configured start mode (macOS gives a high-resolution virtual display a scaled default).
     /// Returns once the mode holds 0.3 s: on Intel WindowServer replaced a mode that had held once during
     /// registration (#284).
     private func applyConfiguredResolution(_ displayID: CGDirectDisplayID, config: VirtualDisplayConfig) async {
-        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
         let scale = config.startsHiDPI == true ? 2 : 1
-        let width = config.width / scale
-        let height = config.height / scale
+        let isConfigured = { (mode: CGDisplayMode) in
+            mode.pixelWidth == config.width && mode.pixelHeight == config.height
+                && mode.width == config.width / scale && mode.height == config.height / scale
+                && abs(mode.refreshRate - config.refreshRate) < 0.5
+        }
         for _ in 0..<10 {
-            if let cur = CGDisplayCopyDisplayMode(displayID),
-               cur.width == width, cur.height == height,
-               cur.pixelWidth == config.width, cur.pixelHeight == config.height,
-               abs(cur.refreshRate - config.refreshRate) < 0.5 {
+            if let cur = CGDisplayCopyDisplayMode(displayID), isConfigured(cur) {
                 guard await ReconfigEvents.shared.next(for: displayID, matching: .setModeFlag, timeout: 0.3) else {
                     return
                 }
                 continue
             }
-            guard let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode],
-                  let target = modes.first(where: {
-                      $0.pixelWidth == config.width && $0.pixelHeight == config.height
-                          && $0.width == width && $0.height == height
-                          && abs($0.refreshRate - config.refreshRate) < 0.5
-                  })
-            else {
+            guard let target = CGHelpers.allModes(of: displayID).first(where: isConfigured) else {
                 await ReconfigEvents.shared.next(for: displayID, matching: .setModeFlag, timeout: 0.3)
                 continue
             }
@@ -248,11 +231,7 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
         if enabled {
             if !isActive(configID), !(await create(config: config)) { return false }
             guard let displayID = activeDisplayObjects[configID]?.displayID else { return false }
-            for _ in 0..<30 {
-                if CGDisplayIsOnline(displayID) != 0 { return true }
-                try? await Task.sleep(nanoseconds: 100_000_000)
-            }
-            return false
+            return await CGHelpers.poll(30) { CGDisplayIsOnline(displayID) != 0 }
         }
         guard let displayID = activeDisplayObjects[configID]?.displayID else { return true }
         // Another lit display must stay: an active one, or one mirroring this virtual (online but not
@@ -261,8 +240,7 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
             $0 != displayID && (CGDisplayIsActive($0) != 0 || CGDisplayMirrorsDisplay($0) == displayID)
         }) else { return false }
         destroy(configID: configID)
-        await waitForDisplayOffline(displayID)
-        return !isDisplayOnline(displayID)
+        return await ReconfigEvents.shared.waitUntilOffline(displayID)
     }
 
     @discardableResult
@@ -316,7 +294,7 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
             // races WindowServer's async teardown.
             let oldDisplayID = activeDisplayObjects[updated.id]?.displayID
             destroy(configID: updated.id)
-            if let oldDisplayID { await waitForDisplayOffline(oldDisplayID) }
+            if let oldDisplayID { await ReconfigEvents.shared.waitUntilOffline(oldDisplayID) }
             return await create(config: updated)
         }
         if old.startsHiDPI != updated.startsHiDPI, let displayID = activeDisplayObjects[updated.id]?.displayID {
@@ -325,24 +303,11 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
         return true
     }
 
-    private func isDisplayOnline(_ displayID: CGDirectDisplayID) -> Bool {
-        CGHelpers.onlineDisplays().contains(displayID)
-    }
-
-    /// Bounded wait for a torn-down virtual display to leave the online list: teardown is async, on
-    /// WindowServer's time.
-    private func waitForDisplayOffline(_ displayID: CGDirectDisplayID) async {
-        guard isDisplayOnline(displayID) else { return }
-        await ReconfigEvents.shared.next(for: displayID, matching: .removeFlag, timeout: 1.5)
-    }
-
     // MARK: - Persistence
 
     private func loadConfigs() {
-        guard let data = UserDefaults.standard.data(forKey: configsKey),
-              let decoded = try? JSONDecoder().decode([VirtualDisplayConfig].self, from: data)
-        else { return }
-        configs = decoded
+        guard let saved: [VirtualDisplayConfig] = UserDefaults.standard.decoded(configsKey) else { return }
+        configs = saved
 
         // Delay lets WindowServer stabilise before re-creating autoCreate virtual displays.
         let autoCreateConfigs = configs.filter { $0.autoCreate }
@@ -351,7 +316,7 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 for config in autoCreateConfigs {
                     // A virtual display from a crashed previous session may still be registered.
-                    guard !virtualDisplayAlreadyExists(config: config) else {
+                    guard !CGHelpers.onlineDisplays().contains(where: { self.config(of: $0)?.id == config.id }) else {
                         continue
                     }
                     _ = await create(config: config)
@@ -360,20 +325,8 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func virtualDisplayAlreadyExists(config: VirtualDisplayConfig) -> Bool {
-        for displayID in CGHelpers.onlineDisplays() {
-            if CGDisplayVendorNumber(displayID) == Self.crispVirtualVendorID,
-               CGDisplayModelNumber(displayID) == config.productID,
-               CGDisplaySerialNumber(displayID) == config.serialNumber {
-                return true
-            }
-        }
-        return false
-    }
-
     private func saveConfigs() {
-        guard let data = try? JSONEncoder().encode(configs) else { return }
-        UserDefaults.standard.set(data, forKey: configsKey)
+        UserDefaults.standard.encode(configs, forKey: configsKey)
     }
 }
 

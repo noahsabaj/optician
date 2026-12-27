@@ -45,9 +45,9 @@ final class KeepPicturePanel: NSPanel {
         contentView = content
         setContentSize(size)
         // A new size moves the screen's frame a moment after the change lands.
-        screenWatch = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.centerOnDisplay() } }
+        screenWatch = NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            self?.centerOnDisplay()
+        }
     }
 
     override var canBecomeKey: Bool { true }

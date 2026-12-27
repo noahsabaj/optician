@@ -19,21 +19,7 @@ private func displayReconfigCallback(
 
     Task { @MainActor in
         ReconfigEvents.shared.resolve(displayID: displayID, flags: flags)
-        if flags.isDisjoint(with: [.addFlag, .removeFlag, .movedFlag]) {
-            manager.refreshExistingDisplayModes()
-            if flags.contains(.setModeFlag),
-               let display = manager.displays.first(where: { $0.displayID == displayID }) {
-                DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
-            }
-        } else {
-            // refreshExistingDisplayModes doesn't re-read bounds, so add/remove/move needs a rebuild.
-            manager.refreshDisplays()
-            if flags.contains(.addFlag),
-               let display = manager.displays.first(where: { $0.displayID == displayID }) {
-                DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
-                DitherService.shared.reapply(after: 1)
-            }
-        }
+        manager.reconfigured(displayID, flags)
     }
 }
 
@@ -75,6 +61,15 @@ final class ReconfigEvents {
                 waiter.continuation.resume(returning: false)
             }
         }
+    }
+
+    /// For a virtual display that was let go: teardown is async, on WindowServer's time. Waits for up to 1.5 s and
+    /// says whether it left the online list.
+    @discardableResult
+    func waitUntilOffline(_ displayID: CGDirectDisplayID) async -> Bool {
+        guard CGHelpers.onlineDisplays().contains(displayID) else { return true }
+        await next(for: displayID, matching: .removeFlag, timeout: 1.5)
+        return !CGHelpers.onlineDisplays().contains(displayID)
     }
 }
 
@@ -166,7 +161,7 @@ class DisplayManager: ObservableObject {
         let swappedIDs = Set(displays.filter { display in
             newIDSet.contains(display.displayID) && DDCTopologyChange.isSwap(
                 stored: .init(vendor: display.vendorNumber, model: display.modelNumber,
-                              serial: display.serialNumber, uuid: display.uuidAtInit),
+                              serial: display.serialNumber, uuid: display.uuid),
                 live: .init(vendor: CGDisplayVendorNumber(display.displayID),
                             model: CGDisplayModelNumber(display.displayID),
                             serial: CGDisplaySerialNumber(display.displayID),
@@ -210,8 +205,9 @@ class DisplayManager: ObservableObject {
         displays = updatedDisplays
 
         // Migrates a legacy display-ID-keyed gamma adjustment to the UUID key before a saved one is
-        // reapplied (#32).
-        GammaService.shared.migrateLegacyStateIfNeeded(for: updatedDisplays)
+        // reapplied (#32). The software brightness of a display with no UUID for a moment is still saved by
+        // ID, so that one looks at the displays that stay too.
+        GammaService.shared.migrateLegacyStateIfNeeded(for: addedDisplays)
         BrightnessService.shared.migrateLegacySoftBrightnessIfNeeded(for: updatedDisplays)
 
         for display in addedDisplays {
@@ -242,8 +238,7 @@ class DisplayManager: ObservableObject {
 
         let keptIDs = currentIDs.intersection(newIDSet).subtracting(swappedIDs)
         for display in updatedDisplays where keptIDs.contains(display.displayID) {
-            display.bounds = CGDisplayBounds(display.displayID)
-            display.isMain = CGDisplayIsMain(display.displayID) != 0
+            display.refreshPlacement()
             // Reconfigurations can reset the macOS-side transfer table and lose gamma adjustments (#25).
             GammaService.shared.reapply(for: display.displayID)
         }
@@ -325,25 +320,50 @@ class DisplayManager: ObservableObject {
         CGDisplayRegisterReconfigurationCallback(displayReconfigCallback, ctx)
     }
 
-    func refreshExistingDisplayModes() {
-        for display in displays {
-            display.isMain = CGDisplayIsMain(display.displayID) != 0
-            Task {
-                let newMode = await Task.detached(priority: .userInitiated) {
-                    DisplayMode.currentMode(for: display.displayID)
-                }.value
-                display.currentDisplayMode = MirroredModeService.shared.stopMode(for: display.displayID) ?? newMode
+    private var change = DisplayReconfiguration()
+
+    /// Acts once for the callbacks that are already queued: one change makes one per display, and every refresh
+    /// flushes the DDC channels the refresh before it was finding. A callback that comes later starts its own pass.
+    fileprivate func reconfigured(_ displayID: CGDirectDisplayID, _ flags: CGDisplayChangeSummaryFlags) {
+        let isFirst = change.isEmpty
+        change.add(flags, for: displayID)
+        guard isFirst else { return }
+        Task { @MainActor in
+            let change = self.change
+            self.change = DisplayReconfiguration()
+            if change.needsRefresh { refreshDisplays() }
+            if change.needsModes { refreshExistingDisplayModes() }
+            for display in displays where change.needsColorRestore(display.displayID) {
+                DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
             }
+            if displays.contains(where: { change.isNew($0.displayID) }) { DitherService.shared.reapply(after: 1) }
         }
     }
 
-    /// Returns false if unsupported or refused (e.g. it would leave no active display).
+    private func refreshExistingDisplayModes() {
+        for display in displays {
+            display.refreshMainFlag()
+            Task { await display.reloadCurrentMode() }
+        }
+    }
+
+    // The user's connection changes. The list is read again after each, done or refused.
+
     @discardableResult
-    func disconnectDisplay(_ display: DisplayInfo) async -> Bool {
-        let result = await PhysicalDisplayToggleService.shared.disconnect(display)
-        refreshDisplays()
-        if case .success = result { return true }
-        return false
+    func disconnect(_ display: DisplayInfo) async -> Result<Void, PhysicalDisplayToggleService.ToggleError> {
+        defer { refreshDisplays() }
+        return await PhysicalDisplayToggleService.shared.disconnect(display)
+    }
+
+    @discardableResult
+    func reconnect(uuid: String) async -> Result<Void, PhysicalDisplayToggleService.ToggleError> {
+        defer { refreshDisplays() }
+        return await InputSwitchService.shared.reconnect(uuid: uuid)
+    }
+
+    func switchInput(_ display: DisplayInfo, to value: UInt16) async -> Result<Bool, InputSwitchService.SwitchError> {
+        defer { refreshDisplays() }
+        return await InputSwitchService.shared.switchInput(display, to: value)
     }
 
     /// Turns one display (#258). Width and height swap, so the mode list is read again; the full refresh
@@ -352,19 +372,11 @@ class DisplayManager: ObservableObject {
         let ok = await ResolutionService.shared.setRotation(rotation, on: display.displayID)
         if ok {
             await display.loadDetails()
-            display.currentDisplayMode = DisplayMode.currentMode(for: display.displayID)
+            await display.reloadCurrentMode()
         }
         refreshDisplays()
         return ok
     }
-
-    func setAsMainDisplay(_ display: DisplayInfo) {
-        Task { @MainActor in
-            let ok = await ArrangementService.shared.setAsMainDisplay(display.displayID, among: self.displays)
-            if ok { self.refreshDisplays() }
-        }
-    }
-
 }
 
 /// The display list, for the services that have no manager of their own.

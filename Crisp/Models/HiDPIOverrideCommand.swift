@@ -4,6 +4,7 @@ import Foundation
 /// display identifiers and Base64-encoded, validated plist bytes enter the shell.
 enum HiDPIOverrideCommand {
     static let systemRoot = "/Library/Displays/Contents/Resources/Overrides"
+    static let key = "scale-resolutions"
 
     /// `root` and `owner` are for the tests, which run the script in a temporary folder of their own.
     static func install(vendor: UInt32, product: UInt32, scaledModes: [Data],
@@ -11,7 +12,7 @@ enum HiDPIOverrideCommand {
         guard !scaledModes.isEmpty, scaledModes.count <= 4_096,
               scaledModes.allSatisfy({ $0.count == 8 }) else { throw InvalidModes() }
         let data = try PropertyListSerialization.data(
-            fromPropertyList: ["scale-resolutions": scaledModes], format: .xml, options: 0)
+            fromPropertyList: [key: scaledModes], format: .xml, options: 0)
         // Headroom for Base64 and the shell template below macOS's argument limit.
         guard data.count <= 96 * 1_024 else { throw InvalidModes() }
         let (directory, destination) = paths(vendor: vendor, product: product, root: root)
@@ -26,7 +27,7 @@ enum HiDPIOverrideCommand {
         # A file that was already there keeps its other keys: only scale-resolutions is replaced. One that
         # cannot be merged (not a plist, not a dictionary) is replaced whole, as macOS could not use it either.
         if [ -f "$stage.merge" ] && [ ! -L "$stage.merge" ] && /usr/bin/plutil -lint -s "$stage.merge"; then
-            /usr/libexec/PlistBuddy -c 'Delete :scale-resolutions' "$stage.merge" >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c 'Delete :\(key)' "$stage.merge" >/dev/null 2>&1 || true
             if /usr/libexec/PlistBuddy -c "Merge $stage" "$stage.merge" >/dev/null 2>&1; then
                 /usr/bin/plutil -lint -s "$stage.merge"
                 /bin/mv -f "$stage.merge" "$stage"
@@ -48,7 +49,7 @@ enum HiDPIOverrideCommand {
         trap '/bin/rm -f "$stage" "$stage.merge"' EXIT
         \(copyExisting(destination, in: directory, owner: owner))
         if [ -f "$stage.merge" ] && [ ! -L "$stage.merge" ] && /usr/bin/plutil -lint -s "$stage.merge"; then
-            /usr/libexec/PlistBuddy -c 'Delete :scale-resolutions' "$stage.merge" >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c 'Delete :\(key)' "$stage.merge" >/dev/null 2>&1 || true
             if [ "$(/usr/bin/plutil -p "$stage.merge" | /usr/bin/tr -d '[:space:]')" != '{}' ]; then
                 /bin/chmod 644 "$stage.merge"
                 /bin/mv -f "$stage.merge" '\(destination)'
@@ -59,7 +60,7 @@ enum HiDPIOverrideCommand {
         """
     }
 
-    private static func paths(vendor: UInt32, product: UInt32, root: String) -> (directory: String, destination: String) {
+    static func paths(vendor: UInt32, product: UInt32, root: String = systemRoot) -> (directory: String, destination: String) {
         let directory = "\(root)/DisplayVendorID-\(String(vendor, radix: 16))"
         return (directory, "\(directory)/DisplayProductID-\(String(product, radix: 16))")
     }
@@ -77,7 +78,7 @@ enum HiDPIOverrideCommand {
         """
     }
 
-    /// The authorization helper expects an already escaped AppleScript literal.
+    /// A shell command as the inside of an AppleScript string.
     static func appleScriptLiteral(_ command: String) -> String {
         command.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")

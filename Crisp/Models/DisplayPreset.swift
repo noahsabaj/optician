@@ -72,43 +72,24 @@ struct DisplayPreset: Codable, Identifiable {
     /// nil = not included (every preset saved before #370).
     var nightShift: Bool? = nil
 
-    var includesResolution: Bool { displays.contains { $0.width != nil } }
-    var includesBrightness: Bool { displays.contains { $0.brightness != nil } }
-    var includesArrangement: Bool { displays.contains { $0.arrangementX != nil || $0.mirrorSourceUUID != nil } }
-    var includesImageAdjustment: Bool { displays.contains { $0.imageAdjustment != nil } }
-    var includesHDR: Bool { displays.contains { $0.hdr != nil } }
-    var includesConnection: Bool { displays.contains { $0.connected != nil } }
-    var includesColor: Bool { displays.contains { $0.color != nil } }
-
     func includes(_ capture: PresetCapture) -> Bool {
         switch capture {
-        case .resolution: includesResolution
-        case .brightness: includesBrightness
-        case .arrangement: includesArrangement
-        case .imageAdjustment: includesImageAdjustment
-        case .hdr: includesHDR
-        case .connection: includesConnection
-        case .color: includesColor
+        case .resolution: displays.contains { $0.width != nil }
+        case .brightness: displays.contains { $0.brightness != nil }
+        case .arrangement: displays.contains { $0.arrangementX != nil || $0.mirrorSourceUUID != nil }
+        case .imageAdjustment: displays.contains { $0.imageAdjustment != nil }
+        case .hdr: displays.contains { $0.hdr != nil }
+        case .connection: displays.contains { $0.connected != nil }
+        case .color: displays.contains { $0.color != nil }
         case .nightShift: nightShift != nil
         }
     }
+
+    var captures: Set<PresetCapture> { Set(PresetCapture.allCases.filter(includes)) }
 }
 
-enum PresetCapture: String, CaseIterable, Identifiable {
+enum PresetCapture: String, CaseIterable {
     case resolution, brightness, arrangement, imageAdjustment, hdr, connection, color, nightShift
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .resolution: "Resolution"
-        case .brightness: "Brightness"
-        case .arrangement: "Arrangement"
-        case .imageAdjustment: "Image Adjustment"
-        case .hdr: "HDR"
-        case .connection: "Connection"
-        case .color: "Color Profile"
-        case .nightShift: "Night Shift"
-        }
-    }
 }
 
 /// A display's color as a preset stores it (#226): the reference preset where a display has
