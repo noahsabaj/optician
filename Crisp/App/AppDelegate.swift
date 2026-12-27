@@ -314,7 +314,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Static-window architecture (docs/panel-resize.md): the window never
         // resizes mid-animation; the shell inside it animates as pure layer
         // work, with the shadow as a CALayer twin resizing in the same commit.
-        let windowW = canvas.width + canvas.sideMargin * 2
+        let windowW = PanelCanvas.width + canvas.sideMargin * 2
         let root = PanelRootView(frame: NSRect(x: 0, y: 0, width: windowW, height: 480))
         let shadow = NSView(frame: .zero)
         let shadowLayer = CALayer()
@@ -329,11 +329,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         root.addSubview(shadow)
 
         // Blocks live inside a plain container: as contentView, NSHostingView's sizing fights manual resizes.
-        let shell = NSView(frame: NSRect(x: canvas.sideMargin, y: 0, width: canvas.width, height: 400))
+        let shell = NSView(frame: NSRect(x: canvas.sideMargin, y: 0, width: PanelCanvas.width, height: 400))
         // Clip the whole container to the panel shape: the glass view's
         // square bounds otherwise peek past the rounded corners (double edge).
         shell.wantsLayer = true
-        shell.layer?.cornerRadius = 16
+        shell.layer?.cornerRadius = PanelCanvas.cornerRadius
         shell.layer?.masksToBounds = true
         // Flights redraw the native rim's white line as this border; the black line is on the twin.
         shell.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
@@ -343,7 +343,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let backdrop: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: shell.bounds)
-            glass.cornerRadius = 16
+            glass.cornerRadius = PanelCanvas.cornerRadius
             backdrop = glass
         } else {
             // Pre-Tahoe: .popover matches native menus and Control Center on macOS 15.
@@ -351,14 +351,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             material.material = .popover
             material.state = .active
             material.wantsLayer = true
-            material.layer?.cornerRadius = 16
+            material.layer?.cornerRadius = PanelCanvas.cornerRadius
             material.layer?.masksToBounds = true
             backdrop = material
         }
         // Oversized canvas glued to the shell top: resizing the shell only moves the glass layer.
         let backdropHeight: CGFloat = 2200
         backdrop.frame = NSRect(x: 0, y: shell.bounds.height - backdropHeight,
-                                width: canvas.width, height: backdropHeight)
+                                width: PanelCanvas.width, height: backdropHeight)
         backdrop.autoresizingMask = [.minYMargin]
         shell.addSubview(backdrop)
         root.addSubview(shell)
@@ -553,8 +553,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .store(in: &canvasCancellables)
         // Light/dark switch while open: re-tint rim and shadow (the hop lets effectiveAppearance settle).
         DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil, queue: .main
+            forName: .systemThemeChanged, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.canvas.refreshAppearance() }
         }
@@ -636,7 +635,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             topY = origin.visibleFrame.maxY - 1
         }
         displayManager.activePanelDisplayID = screen?.displayID
-        let width = canvas.width
+        let width = PanelCanvas.width
         var x = anchorMidX - width / 2
         if let vis = screen?.visibleFrame {
             x = min(max(x, vis.minX + 8), vis.maxX - width - 8)

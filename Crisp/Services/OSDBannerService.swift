@@ -703,7 +703,7 @@ final class OSDBadgeView: NSView {
     /// OSDBannerService.badgeTone.
     /// Measured: see docs/osd-notes.md (Badge tone).
     private func applyAppearance() {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let dark = effectiveAppearance.isDark
         retone?(dark)
         disc.borderColor = OSDBannerService.reduceTransparency ? NSColor.clear.cgColor
                                                                : NSColor(white: 1, alpha: dark ? 0.20 : 0.66).cgColor
@@ -764,8 +764,7 @@ final class OSDBadgeView: NSView {
         guard let image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return }
         let view = NSImageView(image: image)
-        view.contentTintColor = Self.inkColour(
-            dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        view.contentTintColor = Self.inkColour(dark: effectiveAppearance.isDark)
         // Centred on the X's own crossing point, not the image's bounding box: SF Symbols carry their own
         // bearings, so a hand-measured nudge would not survive a size change.
         let ink = Self.inkOffset(of: image)

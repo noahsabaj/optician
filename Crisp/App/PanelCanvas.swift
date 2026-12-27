@@ -193,7 +193,8 @@ final class PanelBlock {
 final class PanelCanvas {
     nonisolated static let log = Logger("panelcanvas")
 
-    let width: CGFloat = 308
+    static let width: CGFloat = 308
+    static let cornerRadius: CGFloat = 16
     let sideMargin: CGFloat = 40
     let bottomMargin: CGFloat = 48
     /// Room above the shell for the twin's rim stroke: flush to the window top, the top rim line
@@ -256,7 +257,7 @@ final class PanelCanvas {
         viewport.addSubview(doc)
         shell.addSubview(viewport)
         if SystemLook.isMacOS27OrLater {
-            bottomEdge.frame = CGRect(x: 0, y: 0, width: width, height: Self.bottomEdgeWidth)
+            bottomEdge.frame = CGRect(x: 0, y: 0, width: Self.width, height: Self.bottomEdgeWidth)
             bottomEdge.backgroundColor = Self.bottomEdgeColor.cgColor
             bottomEdge.zPosition = 1
             shell.layer?.addSublayer(bottomEdge)
@@ -332,7 +333,7 @@ final class PanelCanvas {
     /// hostSlack keeps this canvas taller than the content so BlockHost's top-glue pins it to the top; the
     /// clip reveals only `current`.
     private func hostFrame(of b: PanelBlock) -> NSRect {
-        NSRect(x: 0, y: 0, width: width, height: (b.contentHeight + hostSlack).rounded(.up))
+        NSRect(x: 0, y: 0, width: Self.width, height: (b.contentHeight + hostSlack).rounded(.up))
     }
 
     /// Builds the blocks opened since the last pass and measures them. A block drawn the first time
@@ -471,7 +472,7 @@ final class PanelCanvas {
             exact += b.current
             let y = exact.rounded()
             let h = y - cursor
-            let clipR = NSRect(x: 0, y: cursor, width: width, height: h)
+            let clipR = NSRect(x: 0, y: cursor, width: Self.width, height: h)
             if b.clip.frame != clipR { b.clip.frame = clipR }
             let hostR = hostFrame(of: b)
             if b.host.frame != hostR { b.host.frame = hostR }
@@ -487,21 +488,21 @@ final class PanelCanvas {
             PanelCanvas.log.log("EXT frame=\(panel.frame.height, format: .fixed(precision: 1)) expected=\(self.lastSetWindowH, format: .fixed(precision: 1))")
         }
         scrollOffset = min(max(scrollOffset, 0), max(0, docH - viewportH))
-        let docR = NSRect(x: 0, y: -scrollOffset, width: width, height: docH)
+        let docR = NSRect(x: 0, y: -scrollOffset, width: Self.width, height: docH)
         if doc.frame != docR { doc.frame = docR }
-        let vpR = NSRect(x: 0, y: footerH, width: width, height: viewportH)
+        let vpR = NSRect(x: 0, y: footerH, width: Self.width, height: viewportH)
         if viewport.frame != vpR { viewport.frame = vpR }
         if let f = footer {
-            let fR = NSRect(x: 0, y: 0, width: width, height: footerH)
+            let fR = NSRect(x: 0, y: 0, width: Self.width, height: footerH)
             if f.clip.frame != fR { f.clip.frame = fR }
-            let fhR = NSRect(x: 0, y: 0, width: width, height: f.contentHeight.rounded(.up))
+            let fhR = NSRect(x: 0, y: 0, width: Self.width, height: f.contentHeight.rounded(.up))
             if f.host.frame != fhR { f.host.frame = fhR }
         }
         // The window itself never moves here; only the shell and its shadow
         // twin do, atomically. Window frames change only at rest.
         let rootH = panel.contentView?.bounds.height ?? 0
         let shellR = NSRect(x: sideMargin, y: (rootH - topMargin - shellH).rounded(),
-                            width: width, height: shellH)
+                            width: Self.width, height: shellH)
         if let shell = shellView, shell.frame != shellR { shell.frame = shellR }
         // Shadow twin geometry (outset px, macOS 27 dark-mode bottom stroke, blur cut above the top
         // row): docs/panel-resize.md (Shadow twin).
@@ -513,9 +514,9 @@ final class PanelCanvas {
             sv.frame = svR
             CATransaction.withoutActions {
                 let inner = CGRect(x: px, y: hidesBottomRim ? 0 : px, width: shellR.width, height: shellR.height)
-                let innerPath = CGPath(roundedRect: inner, cornerWidth: 16, cornerHeight: 16, transform: nil)
+                let innerPath = CGPath(roundedRect: inner, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
                 sv.layer?.shadowPath = innerPath
-                sv.layer?.cornerRadius = 16 + px
+                sv.layer?.cornerRadius = Self.cornerRadius + px
                 let maskR = CGRect(origin: .zero, size: svR.size)
                 let p = CGMutablePath()
                 p.addRect(CGRect(x: -60, y: -60, width: svR.width + 120, height: svR.height + 120))
@@ -532,7 +533,7 @@ final class PanelCanvas {
         // h is the visible height below anchorTopY; the window extends topMargin above it (rim headroom).
         let fullHeight = h.rounded() + topMargin
         let f = NSRect(x: anchorX - sideMargin, y: anchorTopY + topMargin - fullHeight,
-                       width: width + 2 * sideMargin, height: fullHeight)
+                       width: Self.width + 2 * sideMargin, height: fullHeight)
         if panel.frame != f {
             panel.setFrame(f, display: false)
             lastSetWindowH = fullHeight
@@ -556,7 +557,7 @@ final class PanelCanvas {
         CATransaction.withoutActions {
             // Appearance from NSApp, not the panel (off screen and unresolved when first applied). Values
             // are calibrated per mode (docs/panel-resize.md, Shadow twin).
-            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let dark = NSApp.effectiveAppearance.isDark
             let flat = SystemLook.isMacOS27OrLater
             shellView?.layer?.borderWidth = dark && !flat ? 1 : 0
             bottomEdge.isHidden = !dark
