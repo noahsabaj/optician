@@ -19,21 +19,7 @@ private func displayReconfigCallback(
 
     Task { @MainActor in
         ReconfigEvents.shared.resolve(displayID: displayID, flags: flags)
-        if flags.isDisjoint(with: [.addFlag, .removeFlag, .movedFlag]) {
-            manager.refreshExistingDisplayModes()
-            if flags.contains(.setModeFlag),
-               let display = manager.displays.first(where: { $0.displayID == displayID }) {
-                DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
-            }
-        } else {
-            // refreshExistingDisplayModes doesn't re-read bounds, so add/remove/move needs a rebuild.
-            manager.refreshDisplays()
-            if flags.contains(.addFlag),
-               let display = manager.displays.first(where: { $0.displayID == displayID }) {
-                DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
-                DitherService.shared.reapply(after: 1)
-            }
-        }
+        manager.reconfigured(displayID, flags)
     }
 }
 
@@ -210,8 +196,9 @@ class DisplayManager: ObservableObject {
         displays = updatedDisplays
 
         // Migrates a legacy display-ID-keyed gamma adjustment to the UUID key before a saved one is
-        // reapplied (#32).
-        GammaService.shared.migrateLegacyStateIfNeeded(for: updatedDisplays)
+        // reapplied (#32). The software brightness of a display with no UUID for a moment is still saved by
+        // ID, so that one looks at the displays that stay too.
+        GammaService.shared.migrateLegacyStateIfNeeded(for: addedDisplays)
         BrightnessService.shared.migrateLegacySoftBrightnessIfNeeded(for: updatedDisplays)
 
         for display in addedDisplays {
@@ -324,7 +311,27 @@ class DisplayManager: ObservableObject {
         CGDisplayRegisterReconfigurationCallback(displayReconfigCallback, ctx)
     }
 
-    func refreshExistingDisplayModes() {
+    private var change = DisplayReconfiguration()
+
+    /// Acts once for the callbacks that are already queued: one change makes one per display, and every refresh
+    /// flushes the DDC channels the refresh before it was finding. A callback that comes later starts its own pass.
+    fileprivate func reconfigured(_ displayID: CGDirectDisplayID, _ flags: CGDisplayChangeSummaryFlags) {
+        let isFirst = change.isEmpty
+        change.add(flags, for: displayID)
+        guard isFirst else { return }
+        Task { @MainActor in
+            let change = self.change
+            self.change = DisplayReconfiguration()
+            if change.needsRefresh { refreshDisplays() }
+            if change.needsModes { refreshExistingDisplayModes() }
+            for display in displays where change.needsColorRestore(display.displayID) {
+                DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
+            }
+            if displays.contains(where: { change.isNew($0.displayID) }) { DitherService.shared.reapply(after: 1) }
+        }
+    }
+
+    private func refreshExistingDisplayModes() {
         for display in displays {
             display.refreshMainFlag()
             Task { await display.reloadCurrentMode() }
