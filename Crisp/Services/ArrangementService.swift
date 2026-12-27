@@ -35,10 +35,7 @@ class ArrangementService {
     /// arrangement; swapping only the two origins could overlap a wider display.
     @discardableResult
     func setAsMainDisplay(_ targetID: CGDirectDisplayID, among displays: [DisplayInfo]) async -> Bool {
-        guard let target = displays.first(where: { $0.displayID == targetID }),
-              !target.isMain else {
-            return false
-        }
+        guard let target = displays.withID(targetID), !target.isMain else { return false }
         PresetService.shared.noteManualChange()
 
         return await applyOrigins(Self.shifted(Self.origins(of: displays), toZero: targetID))

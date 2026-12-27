@@ -343,7 +343,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     private func mirrorSourceUUID(of display: DisplayInfo, in displays: [DisplayInfo]) -> String {
         if MirroredModeService.shared.isActive(for: display.displayID) { return "" }
         guard let sourceID = MirrorService.shared.mirrorSource(for: display.displayID),
-              let source = displays.first(where: { $0.displayID == sourceID }) else { return "" }
+              let source = displays.withID(sourceID) else { return "" }
         return CrispVirtualDisplayIdentity.canonicalUUID(source.presetUUID)
     }
 
@@ -406,7 +406,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
                 guard await virtual.setActive(false, configID: config.id) else { return nil }
                 continue
             }
-            guard let display = displays.first(where: { $0.displayUUID == uuid }) else { continue }
+            guard let display = displays.withUUID(uuid) else { continue }
             _ = await toggle.disconnect(display, fromPreset: true)
         }
         DisplayManagerAccessor.shared.manager?.refreshDisplays()

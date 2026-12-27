@@ -259,11 +259,9 @@ class DisplayManager: ObservableObject {
     /// password is asked only the first time Crisp sees a model (decided 2026-12-01); the Smooth Scaling
     /// switch asks again.
     private static let hiDPIAutoSeenKey = "crisp.hiDPIAutoEnableSeen"
-    private static var hiDPIAutoSeen: Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: hiDPIAutoSeenKey) ?? [])
-    }
+    private static var hiDPIAutoSeen: Set<String> { UserDefaults.standard.savedSet(hiDPIAutoSeenKey) }
     private static func markHiDPIAutoSeen(_ model: String) {
-        UserDefaults.standard.set(Array(hiDPIAutoSeen.union([model])), forKey: hiDPIAutoSeenKey)
+        UserDefaults.standard.save(hiDPIAutoSeen.union([model]), forKey: hiDPIAutoSeenKey)
     }
 
     private func autoEnableHiDPIIfNeeded(for display: DisplayInfo) async {

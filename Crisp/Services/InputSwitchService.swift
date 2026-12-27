@@ -36,8 +36,7 @@ final class InputSwitchService: ObservableObject {
         listed = Self.load(defaults.dictionary(forKey: listedKey))
         let inputs = (defaults.dictionary(forKey: macInputKey) as? [String: Int] ?? [:])
             .compactMapValues(UInt16.init(exactly:))
-        let marked = Set(defaults.stringArray(forKey: markedKey) ?? [])
-        store = MacInputStore(inputs: inputs, marked: marked)
+        store = MacInputStore(inputs: inputs, marked: defaults.savedSet(markedKey))
     }
 
     // MARK: - Queries
@@ -173,7 +172,7 @@ final class InputSwitchService: ObservableObject {
 
     private func saveMacInput() {
         UserDefaults.standard.set(store.inputs.mapValues(Int.init), forKey: macInputKey)
-        UserDefaults.standard.set(Array(store.marked), forKey: markedKey)
+        UserDefaults.standard.save(store.marked, forKey: markedKey)
     }
 
     private func save(_ values: [String: [UInt16]], forKey key: String) {

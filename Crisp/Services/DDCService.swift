@@ -707,7 +707,7 @@ extension DDCService {
     /// Off: brightness goes to software and volume and input controls hide. On: the next reads probe again.
     @MainActor
     func setOff(_ off: Bool, for display: DisplayInfo) {
-        var uuids = Set(UserDefaults.standard.stringArray(forKey: Self.offKey) ?? [])
+        var uuids = UserDefaults.standard.savedSet(Self.offKey)
         if off { uuids.insert(display.displayUUID) } else { uuids.remove(display.displayUUID) }
         UserDefaults.standard.set(uuids.sorted(), forKey: Self.offKey)
         display.ddcOff = off
