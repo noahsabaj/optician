@@ -29,19 +29,18 @@ enum StatusItemHighlight {
     private static func draw(_ lit: Bool, on button: NSStatusBarButton) {
         button.wantsLayer = true
         guard let host = button.layer else { return }
+        CATransaction.withoutActions {
+            guard lit, let frame = frame(in: button) else {
+                pill(in: host)?.removeFromSuperlayer()
+                return
+            }
+            let layer = pill(in: host) ?? add(to: host)
+            layer.frame = frame
+            layer.cornerRadius = frame.height / 2
+        }
         // A layer change alone didn't reach the menu bar copy on a screen without focus, which kept
         // showing the pill after close (seen once, 2026-12-01): redraw the button too.
-        defer { button.needsDisplay = true }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        guard lit, let frame = frame(in: button) else {
-            pill(in: host)?.removeFromSuperlayer()
-            return
-        }
-        let layer = pill(in: host) ?? add(to: host)
-        layer.frame = frame
-        layer.cornerRadius = frame.height / 2
+        button.needsDisplay = true
     }
 
     @MainActor

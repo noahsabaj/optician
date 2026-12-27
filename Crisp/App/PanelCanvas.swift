@@ -526,19 +526,18 @@ final class PanelCanvas {
                                  : shellR.insetBy(dx: -px, dy: -px)
         if let sv = shadowView, sv.frame != svR {
             sv.frame = svR
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let inner = CGRect(x: px, y: hidesBottomRim ? 0 : px, width: shellR.width, height: shellR.height)
-            let innerPath = CGPath(roundedRect: inner, cornerWidth: 16, cornerHeight: 16, transform: nil)
-            sv.layer?.shadowPath = innerPath
-            sv.layer?.cornerRadius = 16 + px
-            let maskR = CGRect(origin: .zero, size: svR.size)
-            let p = CGMutablePath()
-            p.addRect(CGRect(x: -60, y: -60, width: svR.width + 120, height: svR.height + 120))
-            p.addPath(innerPath)
-            p.addRect(CGRect(x: -60, y: svR.height + 3, width: svR.width + 120, height: 57))
-            if let mask = shadowMask { mask.frame = maskR; mask.path = p }
-            CATransaction.commit()
+            CATransaction.withoutActions {
+                let inner = CGRect(x: px, y: hidesBottomRim ? 0 : px, width: shellR.width, height: shellR.height)
+                let innerPath = CGPath(roundedRect: inner, cornerWidth: 16, cornerHeight: 16, transform: nil)
+                sv.layer?.shadowPath = innerPath
+                sv.layer?.cornerRadius = 16 + px
+                let maskR = CGRect(origin: .zero, size: svR.size)
+                let p = CGMutablePath()
+                p.addRect(CGRect(x: -60, y: -60, width: svR.width + 120, height: svR.height + 120))
+                p.addPath(innerPath)
+                p.addRect(CGRect(x: -60, y: svR.height + 3, width: svR.width + 120, height: 57))
+                if let mask = shadowMask { mask.frame = maskR; mask.path = p }
+            }
         }
         lastShellH = shellH
     }

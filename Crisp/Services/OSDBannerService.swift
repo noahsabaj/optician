@@ -872,10 +872,7 @@ final class OSDGlassRamp: NSObject {
             seen.insert(leg.key)
         }
         layer.setValue(values, forKey: OSDGlass.targetsKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.filters = layer.filters
-        CATransaction.commit()
+        CATransaction.withoutActions { layer.filters = layer.filters }
         if legs.allSatisfy({ elapsed >= $0.delay + $0.duration }) { stop() }
     }
 }

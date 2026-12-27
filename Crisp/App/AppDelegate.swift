@@ -747,11 +747,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // First open only: a brief fade hides one-time costs (Liquid Glass bloom, first rasterization).
         let appearDuration: TimeInterval = hasShownOnce ? 0 : 0.12
         hasShownOnce = true
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = appearDuration
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            p.animator().alphaValue = 1
-        }
+        NSAnimationContext.animate(appearDuration, CAMediaTimingFunction(name: .easeOut)) { p.animator().alphaValue = 1 }
         p.orderFrontRegardless()
         repairPanelSpaceIfStuck()
         p.takeKey()
@@ -826,18 +822,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Hide with a quick fade, like native menus; never order out (see
         // isPanelShown comment). Click-through is immediate.
         p.ignoresMouseEvents = true
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = fade ? 0.18 : 0
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        NSAnimationContext.animate(fade ? 0.18 : 0, CAMediaTimingFunction(name: .easeOut)) {
             p.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
+        } completion: { [weak self] in
             // Hidden now: collapse tool/nav sections for a fresh next open, unless it reopened during
             // the fade.
             MainActor.assumeIsolated {
                 guard let self, !self.isPanelShown else { return }
                 NotificationCenter.default.post(name: .crispPanelDidClose, object: nil)
             }
-        })
+        }
         if let monitor = clickMonitor {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil
@@ -1183,11 +1177,7 @@ extension AppDelegate {
         badge.layer?.backgroundColor = (isWarning ? NSColor.systemRed : .systemOrange).cgColor
         let target: CGFloat = active ? 1 : 0
         guard animated else { badge.alphaValue = target; return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            badge.animator().alphaValue = target
-        }
+        NSAnimationContext.animate(0.25, CAMediaTimingFunction(name: .easeInEaseOut)) { badge.animator().alphaValue = target }
     }
 
     private func makeKeepAwakeBadge(on button: NSStatusBarButton) -> NSView {
