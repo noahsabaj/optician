@@ -40,9 +40,9 @@ ships as a result. Read this before touching DDCService or chasing a
   asks reporters for `log show --last 30m --predicate 'subsystem ==
   "com.crisp.app"' --style compact`. Read that capture before asking
   questions; #14, #57 and #72 were each one capture's worth.
-- `scripts/ddc-probe.swift`: read-only. Lists displays, channels, and
-  raw VCP 0x10 replies with header/checksum verdicts. Run this FIRST when
-  a slider goes dead; it names the failure in seconds.
+- `scripts/probe.sh ddc`: read-only, with the app's own bytes and checks.
+  Lists displays, channels, and raw VCP 0x10 replies with a verdict. Run
+  this FIRST when a slider goes dead; it names the failure in seconds.
 - In-app tell for a user's Mac (no scripts): `defaults write
   io.github.noahsabaj.optician crisp.showBrightnessControlMode -bool true`, relaunch Optician. A caption
   above each brightness slider then reads DDC (green, a write or read
@@ -50,11 +50,12 @@ ships as a result. Read this before touching DDCService or chasing a
   or Software chosen in the Brightness Control row), or System for the
   built-in; nothing until the first write settles it.
   `-bool false` or `defaults delete` puts it back.
-- `scripts/ddc-write-probe.swift [aoc|dell] <value ... | burst>`: sends
+- `scripts/probe.sh ddc write <vendor:model> <value ... | burst>`: sends
   real brightness writes (visible on the monitor). `burst` simulates a
   slider drag (61 writes, 50ms pacing).
-- `scripts/ddc-stress-probe.swift`: interleaves garbage-channel reads
-  with healthy-channel writes/reads, for cross-contamination testing.
+- `scripts/probe.sh ddc stress <vendor:model> <vendor:model>`: interleaves
+  garbage-channel reads with healthy-channel writes/reads, for
+  cross-contamination testing.
 
 ## Message shape (Apple Silicon)
 
@@ -72,7 +73,7 @@ Some Macs drive the built-in HDMI port through a DisplayPort to HDMI converter, 
 
 Sources: waydabber/m1ddc PR #60, tested on an M1 Mac mini, and MonitorControl issue #1942, where an M1 Pro MacBook Pro got a bad reply at 0x37 and correct reads and writes at 0xB7. Not measured by Crisp: no Mac here is known to have this converter.
 
-Newer Macs use another converter, the PS190 (`AppleDCPPS190`): M2 Pro, M3 Pro and M5 MacBook Pro and the M4 Max Mac Studio, from the aurora-silicon/linux sources and vorssaint-utils issue #4493. It stays at 0x37: MonitorControl's writes work through it on the M5, and input writes at 0x37 over HDMI worked on the M4 Max MacBook Pro here (see Input switching), whose class is not read yet but is probably the same. `AppleDCPMCDP2900` and `AppleDCPPS186` also stay at 0x37, not measured. The `pairing:` log line and `scripts/ddc-probe.swift` print the class and the address.
+Newer Macs use another converter, the PS190 (`AppleDCPPS190`): M2 Pro, M3 Pro and M5 MacBook Pro and the M4 Max Mac Studio, from the aurora-silicon/linux sources and vorssaint-utils issue #4493. It stays at 0x37: MonitorControl's writes work through it on the M5, and input writes at 0x37 over HDMI worked on the M4 Max MacBook Pro here (see Input switching), whose class is not read yet but is probably the same. `AppleDCPMCDP2900` and `AppleDCPPS186` also stay at 0x37, not measured. The `pairing:` log line and `scripts/probe.sh ddc` print the class and the address.
 
 ## Measured monitor behavior
 
