@@ -23,25 +23,14 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
     }()
 
     private init() {
-        // loadAll() stores the login state each launch, so a missing key means a new install: Launch at
-        // Login starts on (macOS shows its login item notice). An existing choice never changes.
-        let isNewInstall = defaults.object(forKey: Keys.launchAtLogin) == nil
-        loadAll()
-        if isNewInstall && !launchAtLogin {
+        // The login state is saved at each launch, so a missing key means a new install: Launch at Login starts on
+        // (macOS shows its login item notice). An existing choice never changes.
+        if defaults.object(forKey: Keys.launchAtLogin) == nil, !launchAtLogin {
             LaunchService.shared.enable()
             launchAtLogin = LaunchService.shared.isEnabled
         }
-        // Re-sync launch-at-login from SMAppService on every panel open (no OS notification
-        // exists for login-item changes), so an external toggle reflects without a relaunch.
-        NotificationCenter.default.addObserver(
-            forName: .crispPanelDidOpen, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let actual = LaunchService.shared.isEnabled
-                if self.launchAtLogin != actual { self.launchAtLogin = actual }
-            }
-        }
+        defaults.set(launchAtLogin, forKey: Keys.launchAtLogin)
+        EdgeCrossingService.shared.setEnabled(crossDisplayGaps)
     }
 
     // MARK: - Keys
@@ -68,56 +57,60 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
     }
 
     // MARK: - Published Settings
+    // Each starts as saved, which runs no didSet.
 
-    @Published var launchAtLogin: Bool = false {
+    /// From macOS, not from the saved copy: it can change in System Settings.
+    @Published var launchAtLogin = LaunchService.shared.isEnabled {
         didSet { defaults.set(launchAtLogin, forKey: Keys.launchAtLogin) }
     }
 
-    @Published var showCombinedBrightness: Bool = true {
+    @Published var showCombinedBrightness = UserDefaults.standard.savedBool(Keys.showCombinedBrightness) ?? true {
         didSet { defaults.set(showCombinedBrightness, forKey: Keys.showCombinedBrightness) }
     }
 
     /// Combined brightness and absolute Auto Brightness match displays by rated nits; off,
     /// every display gets the same percentage.
-    @Published var matchBrightnessByLuminance: Bool = true {
+    @Published var matchBrightnessByLuminance = UserDefaults.standard.savedBool(Keys.matchByLuminance) ?? true {
         didSet { defaults.set(matchBrightnessByLuminance, forKey: Keys.matchByLuminance) }
     }
 
     /// External displays fade to a new brightness; off, a change lands in one write
     /// (#272). Auto Brightness keeps its fade either way.
-    @Published var smoothBrightnessChanges: Bool = true {
+    @Published var smoothBrightnessChanges = UserDefaults.standard.savedBool(Keys.smoothBrightness) ?? true {
         didSet { defaults.set(smoothBrightnessChanges, forKey: Keys.smoothBrightness) }
     }
 
     /// Fine tuning on the absolute-luminance match: 1.0 is equal estimated nits, lower dims the built-in
     /// relative to externals.
-    @Published var combinedBuiltinBrightnessFactor: Double = CombinedBrightnessMath.defaultBuiltinAdjustment {
+    @Published var combinedBuiltinBrightnessFactor = CombinedBrightnessMath.validAdjustment(
+        UserDefaults.standard.savedDouble(Keys.combinedBuiltinFactor) ?? CombinedBrightnessMath.defaultBuiltinAdjustment
+    ) {
         didSet { defaults.set(combinedBuiltinBrightnessFactor, forKey: Keys.combinedBuiltinFactor) }
     }
 
     /// Volume sliders for DDC-volume monitors. Hiding them only affects the
     /// panel; the volume keys keep routing to the monitor.
-    @Published var showVolumeSliders: Bool = true {
+    @Published var showVolumeSliders = UserDefaults.standard.savedBool(Keys.showVolumeSliders) ?? true {
         didSet { defaults.set(showVolumeSliders, forKey: Keys.showVolumeSliders) }
     }
 
-    @Published var showCombinedVolume: Bool = false {
+    @Published var showCombinedVolume = UserDefaults.standard.bool(forKey: Keys.showCombinedVolume) {
         didSet { defaults.set(showCombinedVolume, forKey: Keys.showCombinedVolume) }
     }
 
     /// Off by default: a control that blanks a screen does not belong under a stray click (#103).
-    @Published var showConnectionSwitches: Bool = false {
+    @Published var showConnectionSwitches = UserDefaults.standard.bool(forKey: Keys.showConnectionSwitches) {
         didSet { defaults.set(showConnectionSwitches, forKey: Keys.showConnectionSwitches) }
     }
 
     /// A cup in the menu bar that turns Keep Awake on and off (#266). Off by default.
-    @Published var showKeepAwakeInMenuBar: Bool = false {
+    @Published var showKeepAwakeInMenuBar = UserDefaults.standard.bool(forKey: Keys.showKeepAwakeInMenuBar) {
         didSet { defaults.set(showKeepAwakeInMenuBar, forKey: Keys.showKeepAwakeInMenuBar) }
     }
 
     /// On by default: Keep Awake keeps the displays on too. Off, only the Mac stays awake
     /// and the displays sleep on their timer (#344, `caffeinate -i` against `-d`).
-    @Published var keepAwakeDisplaysOn: Bool = true {
+    @Published var keepAwakeDisplaysOn = UserDefaults.standard.savedBool(Keys.keepAwakeDisplaysOn) ?? true {
         didSet {
             defaults.set(keepAwakeDisplaysOn, forKey: Keys.keepAwakeDisplaysOn)
             KeepAwakeService.shared.displaysOnChanged()
@@ -125,8 +118,8 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
     }
 
     /// Pointer moves past display edges with no display behind them; also starts and stops
-    /// EdgeCrossingService (at launch through loadAll).
-    @Published var crossDisplayGaps: Bool = false {
+    /// EdgeCrossingService (at launch in init).
+    @Published var crossDisplayGaps = UserDefaults.standard.bool(forKey: Keys.crossDisplayGaps) {
         didSet {
             defaults.set(crossDisplayGaps, forKey: Keys.crossDisplayGaps)
             EdgeCrossingService.shared.setEnabled(crossDisplayGaps)
@@ -134,30 +127,30 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
     }
 
     /// Off by default: the built-in goes off while an external is lit. The row starts and
-    /// ends it (PhysicalDisplayToggleService), not this didSet, which also runs in loadAll.
-    @Published var disconnectBuiltinWhenDocked: Bool = false {
+    /// ends it (PhysicalDisplayToggleService), not this didSet.
+    @Published var disconnectBuiltinWhenDocked = UserDefaults.standard.bool(forKey: Keys.disconnectBuiltinWhenDocked) {
         didSet { defaults.set(disconnectBuiltinWhenDocked, forKey: Keys.disconnectBuiltinWhenDocked) }
     }
 
-    @Published var brightnessKeyTarget: BrightnessKeyTarget = .underCursor {
+    @Published var brightnessKeyTarget = UserDefaults.standard.string(forKey: Keys.brightnessKeyTarget)
+        .flatMap(BrightnessKeyTarget.init(rawValue:)) ?? .underCursor {
         didSet { defaults.set(brightnessKeyTarget.rawValue, forKey: Keys.brightnessKeyTarget) }
     }
 
     /// Displays for the `.selected` mode, by stable displayUUID (CGDirectDisplayID can change across
     /// reconnects).
-    @Published var brightnessKeySelectedDisplayUUIDs: Set<String> = [] {
-        didSet {
-            defaults.set(Array(brightnessKeySelectedDisplayUUIDs), forKey: Keys.brightnessKeySelected)
-        }
+    @Published var brightnessKeySelectedDisplayUUIDs = UserDefaults.standard.savedSet(Keys.brightnessKeySelected) {
+        didSet { defaults.save(brightnessKeySelectedDisplayUUIDs, forKey: Keys.brightnessKeySelected) }
     }
 
     /// Which displays the volume and mute keys drive (#276).
-    @Published var volumeKeyTarget: VolumeKeyTarget = .audioOutput {
+    @Published var volumeKeyTarget = UserDefaults.standard.string(forKey: Keys.volumeKeyTarget)
+        .flatMap(VolumeKeyTarget.init(rawValue:)) ?? .audioOutput {
         didSet { defaults.set(volumeKeyTarget.rawValue, forKey: Keys.volumeKeyTarget) }
     }
 
-    @Published var volumeKeySelectedDisplayUUIDs: Set<String> = [] {
-        didSet { defaults.set(Array(volumeKeySelectedDisplayUUIDs), forKey: Keys.volumeKeySelected) }
+    @Published var volumeKeySelectedDisplayUUIDs = UserDefaults.standard.savedSet(Keys.volumeKeySelected) {
+        didSet { defaults.save(volumeKeySelectedDisplayUUIDs, forKey: Keys.volumeKeySelected) }
     }
 
     // MARK: - Keyboard Shortcuts
@@ -186,9 +179,7 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
     /// Last known brightness, to seed the slider on reconnect until a DDC read lands; nil for a display
     /// never seen.
     func brightness(forDisplayUUID uuid: String) -> Double? {
-        let key = Keys.brightnessPrefix + uuid
-        guard defaults.object(forKey: key) != nil else { return nil }
-        return defaults.double(forKey: key)
+        defaults.savedDouble(Keys.brightnessPrefix + uuid)
     }
 
     func setBrightness(_ value: Double, forDisplayUUID uuid: String) {
@@ -197,9 +188,7 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
 
     /// Last known speaker volume, the same seed for the volume slider and keys; nil for a display never seen.
     func volume(forDisplayUUID uuid: String) -> Double? {
-        let key = Keys.volumePrefix + uuid
-        guard defaults.object(forKey: key) != nil else { return nil }
-        return defaults.double(forKey: key)
+        defaults.savedDouble(Keys.volumePrefix + uuid)
     }
 
     func setVolume(_ value: Double, forDisplayUUID uuid: String) {
@@ -229,42 +218,5 @@ final class SettingsService: ObservableObject, @unchecked Sendable {
         let copy = supportDir.appendingPathComponent(filename + ".bad")
         try? FileManager.default.removeItem(at: copy)
         return (try? FileManager.default.copyItem(at: source, to: copy)) != nil
-    }
-
-    // MARK: - Load All
-
-    private func loadAll() {
-        // Authoritative SMAppService state: the user may have toggled it externally.
-        launchAtLogin = LaunchService.shared.isEnabled
-        showCombinedBrightness = defaults.object(forKey: Keys.showCombinedBrightness) != nil
-            ? defaults.bool(forKey: Keys.showCombinedBrightness) : true
-        matchBrightnessByLuminance = defaults.object(forKey: Keys.matchByLuminance) != nil
-            ? defaults.bool(forKey: Keys.matchByLuminance) : true
-        smoothBrightnessChanges = defaults.object(forKey: Keys.smoothBrightness) != nil
-            ? defaults.bool(forKey: Keys.smoothBrightness) : true
-        if defaults.object(forKey: Keys.combinedBuiltinFactor) != nil {
-            let storedFactor = defaults.double(forKey: Keys.combinedBuiltinFactor)
-            combinedBuiltinBrightnessFactor = storedFactor.isFinite
-                ? min(CombinedBrightnessMath.builtinAdjustmentRange.upperBound,
-                      max(CombinedBrightnessMath.builtinAdjustmentRange.lowerBound, storedFactor))
-                : CombinedBrightnessMath.defaultBuiltinAdjustment
-        } else {
-            combinedBuiltinBrightnessFactor = CombinedBrightnessMath.defaultBuiltinAdjustment
-        }
-        showVolumeSliders = defaults.object(forKey: Keys.showVolumeSliders) != nil
-            ? defaults.bool(forKey: Keys.showVolumeSliders) : true
-        showCombinedVolume = defaults.bool(forKey: Keys.showCombinedVolume)
-        showConnectionSwitches = defaults.bool(forKey: Keys.showConnectionSwitches)
-        showKeepAwakeInMenuBar = defaults.bool(forKey: Keys.showKeepAwakeInMenuBar)
-        keepAwakeDisplaysOn = defaults.object(forKey: Keys.keepAwakeDisplaysOn) != nil
-            ? defaults.bool(forKey: Keys.keepAwakeDisplaysOn) : true
-        crossDisplayGaps = defaults.bool(forKey: Keys.crossDisplayGaps)
-        disconnectBuiltinWhenDocked = defaults.bool(forKey: Keys.disconnectBuiltinWhenDocked)
-        brightnessKeyTarget = defaults.string(forKey: Keys.brightnessKeyTarget)
-            .flatMap(BrightnessKeyTarget.init(rawValue:)) ?? .underCursor
-        brightnessKeySelectedDisplayUUIDs = Set(defaults.stringArray(forKey: Keys.brightnessKeySelected) ?? [])
-        volumeKeyTarget = defaults.string(forKey: Keys.volumeKeyTarget)
-            .flatMap(VolumeKeyTarget.init(rawValue:)) ?? .audioOutput
-        volumeKeySelectedDisplayUUIDs = Set(defaults.stringArray(forKey: Keys.volumeKeySelected) ?? [])
     }
 }

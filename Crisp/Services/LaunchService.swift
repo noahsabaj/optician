@@ -8,9 +8,7 @@ final class LaunchService: @unchecked Sendable {
 
     var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
 
-    @discardableResult
-    func enable() -> Bool { (try? SMAppService.mainApp.register()) != nil }
+    func enable() { try? SMAppService.mainApp.register() }
 
-    @discardableResult
-    func disable() -> Bool { (try? SMAppService.mainApp.unregister()) != nil }
+    func disable() { try? SMAppService.mainApp.unregister() }
 }

@@ -7,47 +7,34 @@ import CoreGraphics
 final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
     static let shared = AutoBrightnessService()
     private init() {
-        loadPrefs()
+        if isEnabled { startTracking() }
     }
 
     // MARK: - State
 
-    @Published var isEnabled: Bool = false {
-        didSet {
-            if isEnabled {
-                needsRebaseline = true
-                // Turning it on syncs now: without this the first apply waits for the built-in to move 2%
-                // from the level of the last time it was on, or for 30 s after a manual change.
-                lastAppliedBrightness = -1
-                lastExternalManualAdjust = nil
-                startPolling()
-            } else {
-                stopPolling()
-            }
-            savePrefs()
-        }
-    }
+    private static let enabledKey = "crisp.AutoBrightnessEnabled"
+    private static let relativeKey = "crisp.AutoBrightnessRelative"
 
-    /// Multiplier 0.5-1.5 on the built-in level when syncing.
-    @Published var sensitivity: Double = 1.0 {
-        didSet { savePrefs() }
+    @Published var isEnabled = UserDefaults.standard.bool(forKey: enabledKey) {
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
+            if isEnabled { startTracking() } else { stopPolling() }
+        }
     }
 
     /// On: externals keep their offset from the built-in and ride its changes. Off: they mirror its absolute
     /// level. Toggling on re-pins offsets from the current levels.
-    @Published var relativeMode: Bool = true {
+    @Published var relativeMode = UserDefaults.standard.savedBool(relativeKey) ?? true {
         didSet {
+            UserDefaults.standard.set(relativeMode, forKey: Self.relativeKey)
             if relativeMode { needsRebaseline = true }
-            savePrefs()
             // Re-aim externals at once on a toggle: off snaps them to the built-in, on re-pins offsets (no movement).
-            if isEnabled && !isLoadingPrefs {
-                Task { applyBrightness(builtin: readBuiltinBrightness(), force: true) }
-            }
+            if isEnabled { Task { applyBrightness(builtin: readBuiltinBrightness(), force: true) } }
         }
     }
 
     /// 0.0-1.0; 0 means unavailable or no built-in.
-    @Published private(set) var builtinBrightness: Double = 0
+    private var builtinBrightness: Double = 0
     private var lastAppliedBrightness: Double = -1
 
     /// Per-display offset from the built-in (external minus built-in, percent). In memory only, kept across
@@ -57,9 +44,6 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
     private var needsRebaseline = false
     /// Absolute mode's 30s grace (applyBrightness) keeps auto-sync from fighting the user's hand.
     private var lastExternalManualAdjust: Date?
-
-    /// After the first poll attempt, success or not: tells "not polled yet" from "no built-in found".
-    @Published private(set) var hasPolled: Bool = false
 
     // MARK: - Private
 
@@ -78,7 +62,12 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
 
     // MARK: - Polling
 
-    private func startPolling() {
+    private func startTracking() {
+        needsRebaseline = true
+        // Turning it on syncs now: without this the first apply waits for the built-in to move 2%
+        // from the level of the last time it was on, or for 30 s after a manual change.
+        lastAppliedBrightness = -1
+        lastExternalManualAdjust = nil
         stopPolling()
         pollingTask = Task.detached { [weak self] in
             guard let self else { return }
@@ -117,8 +106,6 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
 
     private func applyBrightness(builtin: Double?, force: Bool = false) {
         builtinBrightness = builtin ?? 0
-        hasPolled = true
-
         // A read of 0 is real (a failed read is nil), so externals follow the built-in all the way down (#288).
         guard let builtin else { return }
 
@@ -136,37 +123,29 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
 
         let snapshot = DisplayManagerAccessor.shared.displays
         let builtinDisplay = snapshot.first(where: { $0.isBuiltin })
-        let builtinLinear = builtinDisplay.flatMap {
-            BrightnessService.shared.linearBrightness(for: $0.displayID)
-        }
-        for display in snapshot {
-            guard !display.isBuiltin else { continue }
-
-            let target: Double
+        let settings = SettingsService.shared
+        let builtinLinear = relativeMode || !settings.matchBrightnessByLuminance ? nil
+            : builtinDisplay.flatMap { BrightnessService.shared.linearBrightness(for: $0.displayID) }
+        for display in snapshot where !display.isBuiltin {
+            var level = builtinPct
             if relativeMode {
                 if rebaselineNow || offsets[display.displayID] == nil {
                     offsets[display.displayID] = display.brightness - builtinPct
                 }
-                let offset = offsets[display.displayID] ?? 0
-                // Clamp to the display's own ceiling, not 100: with Extra Brightness 100 would drag a boosted display down.
-                target = min(display.maxBrightness, max(0.0, builtinPct + offset))
-            } else if SettingsService.shared.matchBrightnessByLuminance, let builtinLinear,
-                      let builtinMaxNits = builtinDisplay?.nominalMaxNits,
+                level += offsets[display.displayID] ?? 0
+            } else if let builtinLinear, let builtinMaxNits = builtinDisplay?.nominalMaxNits,
                       let externalMaxNits = display.nominalMaxNits {
                 // Absolute means absolute luminance, not equal percentages (docs/brightness-notes.md); same calibration as Combined.
-                let matched = CombinedBrightnessMath.externalBrightnessMatchingBuiltin(
+                level = CombinedBrightnessMath.externalBrightnessMatchingBuiltin(
                     builtinLinear: builtinLinear,
                     builtinMaxNits: builtinMaxNits,
                     externalMaxNits: externalMaxNits,
-                    builtinAdjustment: SettingsService.shared.combinedBuiltinBrightnessFactor,
+                    builtinAdjustment: settings.combinedBuiltinBrightnessFactor,
                     softwareRoute: BrightnessService.shared.brightnessControlRow(for: display).shown == .software)
-                target = min(display.maxBrightness, max(0.0, matched * sensitivity))
-            } else {
-                target = min(display.maxBrightness, max(0.0, builtin * sensitivity * 100.0))
             }
-
-            let current = display.brightness
-            if abs(current - target) >= 2.0 {
+            // The display's own ceiling, not 100: with Extra Brightness 100 would drag a boosted display down.
+            let target = min(display.maxBrightness, max(0.0, level))
+            if abs(display.brightness - target) >= 2.0 {
                 // Short glide (~0.4s, the DDC write floor): the built-in subscription re-aims continuously, so a longer one
                 // makes the external trail it (docs/brightness-notes.md).
                 BrightnessService.shared.setBrightnessSmooth(
@@ -174,37 +153,5 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
             }
         }
         lastAppliedBrightness = builtin
-    }
-
-    // MARK: - Persistence
-
-    private let enabledKey = "crisp.AutoBrightnessEnabled"
-    private let sensitivityKey = "crisp.AutoBrightnessSensitivity"
-    private let relativeKey = "crisp.AutoBrightnessRelative"
-    /// Assigning one property fires its didSet, which would write the other not-yet-loaded defaults over stored values.
-    private var isLoadingPrefs = false
-
-    private func loadPrefs() {
-        isLoadingPrefs = true
-        defer { isLoadingPrefs = false }
-        isEnabled = UserDefaults.standard.bool(forKey: enabledKey)
-        if UserDefaults.standard.object(forKey: sensitivityKey) != nil {
-            sensitivity = UserDefaults.standard.double(forKey: sensitivityKey)
-        }
-        if UserDefaults.standard.object(forKey: relativeKey) != nil {
-            relativeMode = UserDefaults.standard.bool(forKey: relativeKey)
-        } else if UserDefaults.standard.object(forKey: enabledKey) != nil {
-            // Upgrade migration: installs from before relativeMode existed used
-            // absolute-mirror behavior; keep it instead of silently switching
-            // them to relative offsets. Fresh installs keep the relative default.
-            relativeMode = false
-        }
-    }
-
-    private func savePrefs() {
-        guard !isLoadingPrefs else { return }
-        UserDefaults.standard.set(isEnabled, forKey: enabledKey)
-        UserDefaults.standard.set(sensitivity, forKey: sensitivityKey)
-        UserDefaults.standard.set(relativeMode, forKey: relativeKey)
     }
 }
