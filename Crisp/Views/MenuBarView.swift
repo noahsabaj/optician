@@ -154,6 +154,11 @@ extension View {
         panelRowPress(guarded: guarded, action).rowButton(action)
     }
 
+    /// What VoiceOver says for a row that opens in place.
+    func disclosureLabel(_ name: String, isExpanded: Bool) -> some View {
+        accessibilityLabel(isExpanded ? "\(name), expanded" : "\(name), collapsed")
+    }
+
     /// The inset of every row of the panel.
     func panelRowInset() -> some View {
         padding(.horizontal, 12).padding(.vertical, 3)
@@ -324,7 +329,7 @@ struct ExpandableRow: View {
         // Hover highlight only; the native "Other Networks" header stays flat when expanded (just the chevron
         // rotates).
         .panelRowButton(toggle)
-        .accessibilityLabel(isExpanded ? "\(localizedLabel), expanded" : "\(localizedLabel), collapsed")
+        .disclosureLabel(localizedLabel, isExpanded: isExpanded)
         .accessibilityValue(subtitle ?? "")
         .accessibilityHint("Click to expand or collapse this section")
     }
@@ -538,7 +543,8 @@ struct DisplayRowView: View {
             }
         }
         .rowButton(onToggleExpand)
-        .accessibilityLabel(Text(verbatim: String(localized: "Display: \(display.name)") + "\(display.isMain ? NSLocalizedString(", main display", comment: "") : "")\(isExpanded ? NSLocalizedString(", expanded", comment: "") : NSLocalizedString(", collapsed", comment: ""))"))
+        .disclosureLabel(String(localized: "Display: \(display.name)") + (display.isMain ? String(localized: ", main display") : ""),
+                         isExpanded: isExpanded)
         .accessibilityValue(display.currentDisplayMode.map { Self.subtitle($0, in: display.availableModes) } ?? "")
         .accessibilityHint("Click to expand the control panel")
         // Laid over the row so the row's tap and VoiceOver label don't reach the switch.

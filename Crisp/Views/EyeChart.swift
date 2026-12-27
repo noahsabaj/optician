@@ -34,7 +34,7 @@ struct EyeChart: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Eye chart"))
+        .accessibilityLabel(Text("Eye Chart"))
     }
 
     /// Eight squares, each a little further from the paper's black or white.

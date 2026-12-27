@@ -677,7 +677,7 @@ private struct AdvancedInputPicker: View {
                     ForEach(service.options(for: display), id: \.self) { Text(verbatim: inputLabel($0)).tag(Optional($0)) }
                     if service.offersChoosingAgain(for: display) {
                         Divider()
-                        Text("Choose Again…").tag(Optional(Self.chooseAgainTag))
+                        Text("Choose Again").tag(Optional(Self.chooseAgainTag))
                     }
                 }
                 .labelsHidden()
