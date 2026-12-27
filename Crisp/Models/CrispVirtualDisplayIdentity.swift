@@ -13,7 +13,7 @@ enum CrispVirtualDisplayIdentity {
 
     static func canonicalUUID(_ value: String) -> String {
         guard let parsed = UUID(uuidString: value),
-              parsed.uuidString.hasPrefix("0000EEEE-") else { return value }
+              parsed.uuidString.hasPrefix(String(format: "%08X-", vendorID)) else { return value }
         return String(parsed.uuidString.prefix(28)) + "00000000"
     }
 }

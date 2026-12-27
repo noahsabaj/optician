@@ -6,7 +6,7 @@ import Foundation
 enum DisplayCheckupService {
     /// External monitors: the built-in's modes and signal are Apple's to get right.
     static func displays(in all: [DisplayInfo]) -> [DisplayInfo] {
-        all.filter { !$0.isBuiltin && !VirtualDisplayService.shared.isVirtualDisplay($0.displayID) }
+        all.physical.filter { !$0.isBuiltin }
     }
 
     /// Empty until the display's modes have loaded.

@@ -23,19 +23,11 @@ class ArrangementService {
                      among displays: [DisplayInfo]) async -> Bool {
         PresetService.shared.noteManualChange()
 
-        var origins: [(id: CGDirectDisplayID, x: Int, y: Int)] = displays.map { d in
-            d.displayID == displayID
-                ? (d.displayID, x, y)
-                : (d.displayID, Int(d.bounds.origin.x), Int(d.bounds.origin.y))
-        }
+        var origins = Self.origins(of: displays)
+        if let dragged = origins.firstIndex(where: { $0.id == displayID }) { origins[dragged] = (displayID, x, y) }
         // Renormalize so the main sits at (0, 0); when it is the dragged display, its offset goes onto the
         // others.
-        if let mainID = displays.first(where: { $0.isMain })?.displayID,
-           let main = origins.first(where: { $0.id == mainID }),
-           main.x != 0 || main.y != 0 {
-            let dx = main.x, dy = main.y
-            origins = origins.map { ($0.id, $0.x - dx, $0.y - dy) }
-        }
+        if let main = displays.first(where: { $0.isMain }) { origins = Self.shifted(origins, toZero: main.displayID) }
         return await applyOrigins(origins)
     }
 
@@ -49,17 +41,24 @@ class ArrangementService {
         }
         PresetService.shared.noteManualChange()
 
-        let dx = Int(target.bounds.origin.x)
-        let dy = Int(target.bounds.origin.y)
-        let origins: [(id: CGDirectDisplayID, x: Int, y: Int)] = displays.map {
-            ($0.displayID, Int($0.bounds.origin.x) - dx, Int($0.bounds.origin.y) - dy)
-        }
-        return await applyOrigins(origins)
+        return await applyOrigins(Self.shifted(Self.origins(of: displays), toZero: targetID))
+    }
+
+    private typealias Origin = (id: CGDirectDisplayID, x: Int, y: Int)
+
+    private static func origins(of displays: [DisplayInfo]) -> [Origin] {
+        displays.map { ($0.displayID, Int($0.bounds.origin.x), Int($0.bounds.origin.y)) }
+    }
+
+    /// Moves all of them by the same vector, so that this display ends at (0, 0).
+    private static func shifted(_ origins: [Origin], toZero displayID: CGDirectDisplayID) -> [Origin] {
+        guard let zero = origins.first(where: { $0.id == displayID }) else { return origins }
+        return origins.map { ($0.id, $0.x - zero.x, $0.y - zero.y) }
     }
 
     /// One atomic transaction. Every caller is a user action, so it commits `.permanently`: with
     /// `.forSession` macOS put its stored arrangement back at the next login (#193).
-    private func applyOrigins(_ origins: [(id: CGDirectDisplayID, x: Int, y: Int)]) async -> Bool {
+    private func applyOrigins(_ origins: [Origin]) async -> Bool {
         await CGHelpers.configureDisplays(.permanently) { config in
             for o in origins {
                 // A stored origin can be any number (a hand-edited preset); Int32() traps outside its range.
