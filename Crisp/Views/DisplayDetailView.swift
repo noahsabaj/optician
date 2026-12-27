@@ -60,16 +60,15 @@ final class DisplayProfileController: ObservableObject {
 /// Preset (XDR built-in) or Color Profile header row, mutually exclusive as in System Settings.
 struct ProfileHeadBlock: View {
     @ObservedObject var controller: DisplayProfileController
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
 
     var body: some View {
         let preset = controller.presetName
         ExpandableRow(
             icon: preset.isEmpty ? "paintpalette.fill" : "camera.filters",
-            iconActive: false,
             label: preset.isEmpty ? "Color Profile" : "Preset",
             subtitle: preset.isEmpty ? controller.activeProfileName : preset,
-            isExpanded: state.openBinding(\.profileOpenIDs, controller.display.displayID)
+            section: .profile(controller.display.displayID), state: state
         )
         .task { controller.reload() }
         // Re-read on panel open and on screen reconfiguration: System Settings, HDR switches and presets (#226)
@@ -93,33 +92,19 @@ struct ProfileBodyBlock: View {
     }
 }
 
-struct ImageHeadBlock: View {
-    let display: DisplayInfo
-    @ObservedObject var state: PanelSectionState
-
-    var body: some View {
-        ExpandableRow(
-            icon: "slider.horizontal.3",
-            iconActive: false,
-            label: "Image Adjustment",
-            isExpanded: state.openBinding(\.imageOpenIDs, display.displayID)
-        )
-    }
-}
-
 struct ImageBodyBlock: View {
     let display: DisplayInfo
     @ObservedObject var state: PanelSectionState
 
     var body: some View {
-        ImageAdjustmentView(display: display, isExpanded: state.imageOpenIDs.contains(display.displayID))
+        ImageAdjustmentView(display: display, isExpanded: state.isOpen(.image(display.displayID)))
             .padding(.leading, 8)
     }
 }
 
 /// Detail rows come in groups, each opened by a divider and header, as in the Battery and Wi-Fi menus.
 struct GroupHeaderBlock: View {
-    let title: String
+    let title: LocalizedStringResource
     var divider = false
 
     var body: some View {

@@ -17,6 +17,12 @@ struct DisplayReconfiguration {
     /// The refresh leaves the mode of a display that stays, and a new size often comes together with a move.
     var needsModes: Bool { !needsRefresh || flags.values.contains { $0.contains(.setModeFlag) } }
 
+    /// A display joined or left a mirror, or was turned on or off. Which of them can be disconnected changes, and
+    /// nothing in the list tells.
+    var changesUse: Bool {
+        flags.values.contains { !$0.isDisjoint(with: [.mirrorFlag, .unMirrorFlag, .enabledFlag, .disabledFlag]) }
+    }
+
     /// Added or on another mode: macOS picks its own color format then.
     func needsColorRestore(_ displayID: CGDirectDisplayID) -> Bool {
         flags[displayID]?.isDisjoint(with: [.addFlag, .setModeFlag]) == false

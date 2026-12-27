@@ -4,63 +4,48 @@ import AppKit
 // The panel's content as split-canvas blocks: each renders once at natural size and AppKit animates the clips
 // and window. See docs/panel-resize.md.
 
-/// Section open/close state, shared by the SwiftUI headers and the AppKit canvas (clip targets).
+/// What can be open in the panel, each with canvas blocks of its own (docs/panel-resize.md).
+enum PanelSection: Hashable, Sendable {
+    case tools, virtualDisplays, arrangement, keepAwakeTimes, settings
+    /// A display's detail.
+    case display(CGDirectDisplayID)
+    // The dropdowns in it.
+    case resolution(CGDirectDisplayID), allResolutions(CGDirectDisplayID), refresh(CGDirectDisplayID)
+    case rotation(CGDirectDisplayID), profile(CGDirectDisplayID), image(CGDirectDisplayID), input(CGDirectDisplayID)
+
+    var displayID: CGDirectDisplayID? {
+        switch self {
+        case .tools, .virtualDisplays, .arrangement, .keepAwakeTimes, .settings: nil
+        case .display(let id), .resolution(let id), .allResolutions(let id), .refresh(let id), .rotation(let id),
+             .profile(let id), .image(let id), .input(let id): id
+        }
+    }
+}
+
+/// Which sections are open, shared by the SwiftUI headers and the AppKit canvas (clip targets).
 @MainActor
 final class PanelSectionState: ObservableObject {
-    @Published var showTools = false
-    @Published var showVirtualDisplays = false
-    @Published var showArrangement = false
-    @Published var showKeepAwakeTimes = false
-    @Published var showSettings = false
-    @Published var expandedDisplayIDs: Set<CGDirectDisplayID> = []
+    @Published private(set) var open: Set<PanelSection> = []
     /// The display whose section is on top (the panel's own screen first); no gap above its header.
     @Published var firstDisplayUUID: String?
-    // Per-display dropdown sections, each its own canvas block (docs/panel-resize.md).
-    @Published var resolutionOpenIDs: Set<CGDirectDisplayID> = []
-    @Published var allResolutionsOpenIDs: Set<CGDirectDisplayID> = []
-    @Published var refreshOpenIDs: Set<CGDirectDisplayID> = []
-    @Published var rotationOpenIDs: Set<CGDirectDisplayID> = []
-    @Published var profileOpenIDs: Set<CGDirectDisplayID> = []
-    @Published var imageOpenIDs: Set<CGDirectDisplayID> = []
-    @Published var inputOpenIDs: Set<CGDirectDisplayID> = []
 
-    func collapseAll() {
-        showTools = false
-        showVirtualDisplays = false
-        showArrangement = false
-        showKeepAwakeTimes = false
-        showSettings = false
-        expandedDisplayIDs.removeAll()
-        resolutionOpenIDs.removeAll()
-        allResolutionsOpenIDs.removeAll()
-        refreshOpenIDs.removeAll()
-        rotationOpenIDs.removeAll()
-        profileOpenIDs.removeAll()
-        imageOpenIDs.removeAll()
-        inputOpenIDs.removeAll()
-    }
+    func isOpen(_ section: PanelSection) -> Bool { open.contains(section) }
+
+    func toggle(_ section: PanelSection) { open.formSymmetricDifference([section]) }
+
+    func expand(_ sections: PanelSection...) { set(open.union(sections)) }
+
+    func collapse(_ section: PanelSection) { set(open.subtracting([section])) }
+
+    func collapseAll() { set([]) }
 
     func retainDisplays(_ valid: Set<CGDirectDisplayID>) {
-        expandedDisplayIDs.formIntersection(valid)
-        resolutionOpenIDs.formIntersection(valid)
-        allResolutionsOpenIDs.formIntersection(valid)
-        refreshOpenIDs.formIntersection(valid)
-        rotationOpenIDs.formIntersection(valid)
-        profileOpenIDs.formIntersection(valid)
-        imageOpenIDs.formIntersection(valid)
-        inputOpenIDs.formIntersection(valid)
+        set(open.filter { $0.displayID.map(valid.contains) ?? true })
     }
 
-    func openBinding(
-        _ keyPath: ReferenceWritableKeyPath<PanelSectionState, Set<CGDirectDisplayID>>,
-        _ id: CGDirectDisplayID
-    ) -> Binding<Bool> {
-        Binding(
-            get: { self[keyPath: keyPath].contains(id) },
-            set: {
-                if $0 { self[keyPath: keyPath].insert(id) } else { self[keyPath: keyPath].remove(id) }
-            }
-        )
+    /// Every write redraws the rows and wakes the canvas, so only for a change.
+    private func set(_ sections: Set<PanelSection>) {
+        if sections != open { open = sections }
     }
 }
 
@@ -71,32 +56,12 @@ struct BlockHost<Content: View>: View {
 
     var body: some View {
         content
-            .frame(width: 308)
+            .frame(width: PanelCanvas.width)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
             // Top-glue: pin to .top so NSHostingView doesn't center a nested curtain's shorter mid-reveal
             // content (the top row drifts). Do not add .fixedSize: it defeats this fill.
             // Measured: see docs/panel-resize.md (hostSlack)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-}
-
-/// An ExpandableRow bound to a PanelSectionState flag; observes it so the chevron re-renders.
-struct ExpandableRowStateful: View {
-    let icon: String
-    var iconColor: Color = .blue
-    var iconActive: Bool = true
-    let label: String
-    @ObservedObject var state: PanelSectionState
-    let key: ReferenceWritableKeyPath<PanelSectionState, Bool>
-
-    var body: some View {
-        ExpandableRow(
-            icon: icon,
-            iconColor: iconColor,
-            iconActive: iconActive,
-            label: label,
-            isExpanded: $state[dynamicMember: key]
-        )
     }
 }
 
@@ -110,16 +75,8 @@ struct DisplayHeaderBlock: View {
         VStack(spacing: 0) {
             DisplayRowView(
                 display: display,
-                isExpanded: state.expandedDisplayIDs.contains(display.displayID),
-                onToggleExpand: {
-                    withAnimation(.panelResize) {
-                        if state.expandedDisplayIDs.contains(display.displayID) {
-                            state.expandedDisplayIDs.remove(display.displayID)
-                        } else {
-                            state.expandedDisplayIDs.insert(display.displayID)
-                        }
-                    }
-                }
+                isExpanded: state.isOpen(.display(display.displayID)),
+                onToggleExpand: { withAnimation(.panelResize) { state.toggle(.display(display.displayID)) } }
             )
             BrightnessSliderView(display: display)
                 .padding(.bottom, 4)
@@ -155,13 +112,13 @@ struct KeepAwakeRow: View {
             .rowButton(toggleTimes)
             .accessibilityHint("Click to expand or collapse this section")
         } trailing: {
-            DisclosureChevron(isExpanded: state.showKeepAwakeTimes)
+            DisclosureChevron(isExpanded: state.isOpen(.keepAwakeTimes))
             Toggle("Keep Awake", isOn: Binding(
                 get: { keepAwake.isActive },
                 set: { on in
                     withAnimation(.panelResize) {
                         keepAwake.setActive(on)
-                        if !on { state.showKeepAwakeTimes = false }
+                        if !on { state.collapse(.keepAwakeTimes) }
                     }
                 }
             ))
@@ -173,7 +130,7 @@ struct KeepAwakeRow: View {
     }
 
     private func toggleTimes() {
-        withAnimation(.panelResize) { state.showKeepAwakeTimes.toggle() }
+        withAnimation(.panelResize) { state.toggle(.keepAwakeTimes) }
     }
 }
 
@@ -188,7 +145,7 @@ struct KeepAwakeTimesBlock: View {
                              isSelected: keepAwake.isActive && keepAwake.duration == duration) {
                     withAnimation(.panelResize) {
                         keepAwake.start(duration)
-                        state.showKeepAwakeTimes = false
+                        state.collapse(.keepAwakeTimes)
                     }
                 }
             }

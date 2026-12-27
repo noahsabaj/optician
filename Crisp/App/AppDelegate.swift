@@ -377,7 +377,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func visibleDisplays() -> [DisplayInfo] {
-        let active = displayManager.activePanelDisplayID
+        let active = activePanelDisplayID
         return displayManager.displays.physical.sorted {
             if ($0.displayID == active) != ($1.displayID == active) { return $0.displayID == active }
             if $0.isBuiltin != $1.isBuiltin { return $0.isBuiltin }
@@ -409,10 +409,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // (the 120Hz fix; docs/panel-resize.md). Detail blocks paint their band on the clip layer.
             let modeC = DisplayModeController(display: display, displayManager: dm)
             let profC = DisplayProfileController(display: display)
-            let detailOpen = { state.expandedDisplayIDs.contains(id) }
-            func opened(_ dropdown: KeyPath<PanelSectionState, Set<CGDirectDisplayID>>) -> () -> Bool {
-                { detailOpen() && state[keyPath: dropdown].contains(id) }
-            }
+            let detailOpen = { state.isOpen(.display(id)) }
+            func opened(_ dropdown: PanelSection) -> () -> Bool { { detailOpen() && state.isOpen(dropdown) } }
             func detail<V: View>(_ sub: String, isOpen: @escaping () -> Bool,
                                  live: Bool = false, eager: Bool = false,
                                  @ViewBuilder _ content: () -> V) -> PanelBlock {
@@ -424,20 +422,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dres-head", isOpen: detailOpen, live: true) {
                 ResolutionHeadBlock(controller: modeC, state: state)
             })
-            let resolutionOpen = opened(\.resolutionOpenIDs)
+            let resolutionOpen = opened(.resolution(id))
             blocks.append(detail("dres-body", isOpen: resolutionOpen) {
                 ResolutionSliderBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dres-all", isOpen: { resolutionOpen() && state.allResolutionsOpenIDs.contains(id) }) {
+            blocks.append(detail("dres-all", isOpen: { resolutionOpen() && state.isOpen(.allResolutions(id)) }) {
                 ResolutionFullListBlock(controller: modeC)
             })
             blocks.append(detail("dref-head", isOpen: detailOpen, live: true) {
                 RefreshHeadBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dref-body", isOpen: opened(\.refreshOpenIDs)) {
+            blocks.append(detail("dref-body", isOpen: opened(.refresh(id))) {
                 RefreshListBlock(controller: modeC)
             })
-            blocks += rotationBlocks(display, headOpen: detailOpen, listOpen: opened(\.rotationOpenIDs))
+            blocks += rotationBlocks(display, headOpen: detailOpen, listOpen: opened(.rotation(id)))
             blocks.append(detail("dmode-tail", isOpen: detailOpen) {
                 ModeTailBlock(controller: modeC)
             })
@@ -447,13 +445,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dprof-head", isOpen: detailOpen, live: true) {
                 ProfileHeadBlock(controller: profC, state: state)
             })
-            blocks.append(detail("dprof-body", isOpen: opened(\.profileOpenIDs)) {
+            blocks.append(detail("dprof-body", isOpen: opened(.profile(id))) {
                 ProfileBodyBlock(controller: profC)
             })
             blocks.append(detail("dimg-head", isOpen: detailOpen, live: true) {
-                ImageHeadBlock(display: display, state: state)
+                ExpandableRow(icon: "slider.horizontal.3", label: "Image Adjustment", section: .image(id), state: state)
             })
-            blocks.append(detail("dimg-body", isOpen: opened(\.imageOpenIDs)) {
+            blocks.append(detail("dimg-body", isOpen: opened(.image(id))) {
                 ImageBodyBlock(display: display, state: state)
             })
             blocks.append(detail("dmid", isOpen: detailOpen) {
@@ -462,7 +460,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dinput-head", isOpen: detailOpen, live: true, eager: true) {
                 InputHeadBlock(display: display, state: state)
             })
-            blocks.append(detail("dinput-body", isOpen: opened(\.inputOpenIDs)) {
+            blocks.append(detail("dinput-body", isOpen: opened(.input(id))) {
                 InputBodyBlock(display: display, state: state)
             })
             blocks.append(detail("dtail", isOpen: detailOpen) {
@@ -494,43 +492,39 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         blocks.append(panelBlock("toolshead", live: true) {
             VStack(alignment: .leading, spacing: 0) {
                 SectionDivider()
-                ExpandableRowStateful(icon: "wrench.and.screwdriver.fill", iconActive: false,
-                                      label: "Tools", state: state, key: \.showTools)
+                ExpandableRow(icon: "wrench.and.screwdriver.fill", label: "Tools", section: .tools, state: state)
             }
         })
         blocks += keepAwakeBlocks()
-        blocks.append(panelBlock("toolsA", isOpen: { state.showTools }, live: true) {  // Virtual Displays chevron
+        blocks.append(panelBlock("toolsA", isOpen: { state.isOpen(.tools) }, live: true) {  // Virtual Displays chevron
             VStack(alignment: .leading, spacing: 0) {
                 EdgeCrossingRow()
-                ExpandableRowStateful(icon: "display.2", iconActive: false,
-                                      label: "Virtual Displays", state: state, key: \.showVirtualDisplays)
+                ExpandableRow(icon: "display.2", label: "Virtual Displays", section: .virtualDisplays, state: state)
             }
             .padding(.leading, 8)
         })
-        blocks.append(panelBlock("vdrows", isOpen: { state.showTools && state.showVirtualDisplays }) {
+        blocks.append(panelBlock("vdrows", isOpen: { state.isOpen(.tools) && state.isOpen(.virtualDisplays) }) {
             VirtualDisplayView(openManager: { [weak self] in
                 self?.openAdvancedSettings(tab: AdvancedSettingsWindowController.virtualDisplaysTab)
             })
                 .padding(.leading, 16)
         })
         blocks.append(panelBlock("toolsB", isOpen: { [weak dm] in
-            state.showTools && (dm?.displays.count ?? 0) > 1
+            state.isOpen(.tools) && (dm?.displays.count ?? 0) > 1
         }, live: true) {
-            ExpandableRowStateful(icon: "rectangle.3.offgrid", iconActive: false,
-                                  label: "Arrange Displays", state: state, key: \.showArrangement)
+            ExpandableRow(icon: "rectangle.3.offgrid", label: "Arrange Displays", section: .arrangement, state: state)
                 .padding(.leading, 8)
         })
         blocks.append(panelBlock("arrangerows", isOpen: { [weak dm] in
-            state.showTools && state.showArrangement && (dm?.displays.count ?? 0) > 1
+            state.isOpen(.tools) && state.isOpen(.arrangement) && (dm?.displays.count ?? 0) > 1
         }) {
             ArrangementView()
                 .padding(.leading, 8)
         })
         blocks.append(panelBlock("settingshead", live: true) {
-            ExpandableRowStateful(icon: "gearshape.fill", iconActive: false,
-                                  label: "Settings", state: state, key: \.showSettings)
+            ExpandableRow(icon: "gearshape.fill", label: "Settings", section: .settings, state: state)
         })
-        blocks.append(panelBlock("settingsrows", isOpen: { state.showSettings }) {
+        blocks.append(panelBlock("settingsrows", isOpen: { state.isOpen(.settings) }) {
             SettingsView(openAdvancedSettings: { [weak self] in self?.openAdvancedSettings() })
             .padding(.leading, 8)
         })
@@ -575,8 +569,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .sink { [weak self] uuid in
                 // A smooth-scaling reconnect rebuilt this row collapsed: re-expand its detail and Resolution.
                 guard let self, let d = self.displayManager.displays.withUUID(uuid) else { return }
-                self.sectionState.expandedDisplayIDs.insert(d.displayID)
-                self.sectionState.resolutionOpenIDs.insert(d.displayID)
+                self.sectionState.expand(.display(d.displayID), .resolution(d.displayID))
                 DispatchQueue.main.async { self.displayManager.pendingResolutionExpandUUID = nil }
             }
             .store(in: &canvasCancellables)
@@ -601,6 +594,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   to: statusItem?.button)
     }
 
+    /// The display the panel is on: its section comes first.
+    private var activePanelDisplayID: CGDirectDisplayID?
     /// Display the panel was opened on, by UUID (displayIDs change across a soft-reconnect);
     /// `preferOrigin` re-anchors there once it is back online.
     private var panelOriginDisplayUUID: String?
@@ -628,13 +623,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             anchorMidX = StatusItemMirror.frame(of: btnFrame, on: bs.frame, mirroredTo: origin.frame).midX
             topY = origin.visibleFrame.maxY - 1
         }
-        displayManager.activePanelDisplayID = screen?.displayID
+        activePanelDisplayID = screen?.displayID
         let width = PanelCanvas.width
         var x = anchorMidX - width / 2
         if let vis = screen?.visibleFrame {
             x = min(max(x, vis.minX + 8), vis.maxX - width - 8)
-        }
-        if let vis = screen?.visibleFrame {
             // Cap like the native Wi-Fi panel: ~80% of the drop below the status item, then scroll.
             PanelMetrics.maxContentHeight = max(400, (topY - vis.minY) * 0.8)
         }
@@ -652,11 +645,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         positionPanel(p)
         Self.pressedScreen = nil
         relightWhenItemWindowMoves()
-        collapseIfOtherScreen()
+        noteOriginDisplay()
         canvas.retargetLinkIfNeeded()
         canvas.wakeSpring()
         rebuildBlocksIfNeeded()
-        panelOriginDisplayUUID = displayManager.activePanelDisplayID.flatMap { CGHelpers.uuidString(for: $0) }
 
         canvas.refreshAppearance()
 
@@ -778,10 +770,10 @@ extension AppDelegate {
         guard !KeepAwakeService.isDisabledByPolicy else { return [] }
         let state = sectionState
         return [
-            panelBlock("keepawake", isOpen: { state.showTools }, live: true) {  // chevron
+            panelBlock("keepawake", isOpen: { state.isOpen(.tools) }, live: true) {  // chevron
                 KeepAwakeRow(state: state).padding(.leading, 8)
             },
-            panelBlock("keepawake-times", isOpen: { state.showTools && state.showKeepAwakeTimes }) {
+            panelBlock("keepawake-times", isOpen: { state.isOpen(.tools) && state.isOpen(.keepAwakeTimes) }) {
                 KeepAwakeTimesBlock(state: state).padding(.leading, 8)
             }
         ]
@@ -890,7 +882,8 @@ extension AppDelegate {
     /// Marks the top section; true when the displays only changed order and the canvas moved the
     /// sections, false leaves the blocks to be rebuilt.
     func reorderedSections(_ vis: [DisplayInfo], from old: String, to new: String, force: Bool) -> Bool {
-        sectionState.firstDisplayUUID = vis.first?.displayUUID
+        let first = vis.first?.displayUUID
+        if sectionState.firstDisplayUUID != first { sectionState.firstDisplayUUID = first }
         return !force && Set(old.split(separator: "|")) == Set(new.split(separator: "|"))
             && canvas.reorderSections(vis.map(\.displayUUID))
     }
@@ -973,9 +966,10 @@ extension AppDelegate {
 
     /// An open on another display starts fresh: a quick reopen would keep the open rows, since a close
     /// resets them only once its fade ends.
-    func collapseIfOtherScreen() {
-        guard let last = panelOriginDisplayUUID,
-              last != displayManager.activePanelDisplayID.flatMap({ CGHelpers.uuidString(for: $0) }) else { return }
+    func noteOriginDisplay() {
+        let uuid = activePanelDisplayID.flatMap { CGHelpers.uuidString(for: $0) }
+        defer { panelOriginDisplayUUID = uuid }
+        guard let last = panelOriginDisplayUUID, last != uuid else { return }
         sectionState.collapseAll()
         NotificationCenter.default.post(name: .crispPanelDidClose, object: nil)
     }

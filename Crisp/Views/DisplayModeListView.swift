@@ -452,17 +452,11 @@ final class DisplayModeController: ObservableObject {
 
 struct ResolutionHeadBlock: View {
     @ObservedObject var controller: DisplayModeController
-    private var display: DisplayInfo { controller.display }
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
 
     var body: some View {
-        ExpandableRow(
-            icon: "rectangle.on.rectangle",
-            iconActive: false,
-            label: "Resolution",
-            subtitle: controller.currentGroup?.menuLabel,
-            isExpanded: state.openBinding(\.resolutionOpenIDs, display.displayID)
-        )
+        ExpandableRow(icon: "rectangle.on.rectangle", label: "Resolution", subtitle: controller.currentGroup?.menuLabel,
+                      section: .resolution(controller.display.displayID), state: state)
     }
 }
 
@@ -471,7 +465,7 @@ struct ResolutionHeadBlock: View {
 struct ResolutionSliderBlock: View {
     @ObservedObject var controller: DisplayModeController
     private var display: DisplayInfo { controller.display }
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
     // Not in the controller, which every resolution block observes: a drag would redraw them all.
     @State private var sliderIndex: Double = 0
 
@@ -481,10 +475,7 @@ struct ResolutionSliderBlock: View {
             VStack(alignment: .leading, spacing: 0) {
                 modeSlider(modes)
                 smoothScaling
-                DisclosureSubRow(
-                    label: "Show all resolutions",
-                    isExpanded: state.openBinding(\.allResolutionsOpenIDs, display.displayID)
-                )
+                DisclosureSubRow(label: "Show all resolutions", section: .allResolutions(display.displayID), state: state)
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -680,18 +671,12 @@ private struct ResolutionListView: View {
 
 struct RefreshHeadBlock: View {
     @ObservedObject var controller: DisplayModeController
-    private var display: DisplayInfo { controller.display }
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
 
     var body: some View {
         if let group = controller.currentGroup, group.hasMultipleRates {
-            ExpandableRow(
-                icon: "waveform",
-                iconActive: false,
-                label: "Refresh Rate",
-                subtitle: controller.currentMode.map(controller.refreshLabel),
-                isExpanded: state.openBinding(\.refreshOpenIDs, display.displayID)
-            )
+            ExpandableRow(icon: "waveform", label: "Refresh Rate", subtitle: controller.currentMode.map(controller.refreshLabel),
+                          section: .refresh(controller.display.displayID), state: state)
         }
     }
 }
@@ -781,7 +766,8 @@ struct CheckmarkRow: View {
 /// Subordinate disclosure line that reveals the full list under the slider.
 private struct DisclosureSubRow: View {
     let label: LocalizedStringKey
-    @Binding var isExpanded: Bool
+    let section: PanelSection
+    @ObservedObject var state: PanelSectionState
 
     var body: some View {
         HStack(spacing: 6) {
@@ -789,10 +775,10 @@ private struct DisclosureSubRow: View {
                 .font(.callout)
                 .foregroundColor(.secondary)
             Spacer()
-            DisclosureChevron(isExpanded: isExpanded, size: 11)
+            DisclosureChevron(isExpanded: state.isOpen(section), size: 11)
         }
         .panelListInset()
-        .panelRowButton { withAnimation(.panelResize) { isExpanded.toggle() } }
+        .panelRowButton { withAnimation(.panelResize) { state.toggle(section) } }
     }
 }
 

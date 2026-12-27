@@ -78,7 +78,6 @@ class DisplayManager: ObservableObject {
     private static let log = Logger("display")
 
     @Published var displays: [DisplayInfo] = []
-    @Published var activePanelDisplayID: CGDirectDisplayID?
 
     /// A smooth-scaling toggle soft-reconnects the display, re-adding it as a fresh DisplayInfo and wiping
     /// its row's expansion @State. The enable flow sets this to the display's UUID so the menu re-expands
@@ -332,6 +331,7 @@ class DisplayManager: ObservableObject {
             self.change = DisplayReconfiguration()
             if change.needsRefresh { refreshDisplays() }
             if change.needsModes { refreshExistingDisplayModes() }
+            if change.changesUse { objectWillChange.send() }
             for display in displays where change.needsColorRestore(display.displayID) {
                 DisplayColorModeService.shared.restoreAfterDisplayChangeIfNeeded(for: display)
             }

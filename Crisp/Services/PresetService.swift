@@ -28,8 +28,6 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         noteManualChange()
     }
 
-    func noteNightShiftChange() { noteChange(of: .nightShift) }
-
     private let filename = "presets.json"
 
     private init() {

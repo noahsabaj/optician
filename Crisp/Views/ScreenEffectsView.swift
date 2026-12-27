@@ -58,16 +58,11 @@ private struct InstantPressStyle: ButtonStyle {
 /// Circular toggle like the system panel: off is a translucent dark circle, on is the effect's tint.
 private struct EffectCircleButton: View {
     let glyph: EffectGlyph
-    let label: String
+    let label: LocalizedStringResource
     let isOn: Bool
     var onFill: Color = .white
     var onIcon: Color = .black
     let action: () -> Void
-
-    /// Resolve the key through NSLocalizedString; Text(String) does not auto-localize.
-    private var localizedLabel: String {
-        NSLocalizedString(label, comment: "")
-    }
 
     var body: some View {
         Button {
@@ -81,7 +76,7 @@ private struct EffectCircleButton: View {
                     EffectGlyphView(glyph: glyph, color: isOn ? onIcon : .primary.opacity(0.85))
                 }
                 VStack(spacing: 1) {
-                    Text(localizedLabel)
+                    Text(label)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.primary)
                     Text(isOn ? "On" : "Off")
@@ -92,7 +87,7 @@ private struct EffectCircleButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(InstantPressStyle())
-        .accessibilityLabel(isOn ? "\(localizedLabel), on" : "\(localizedLabel), off")
+        .accessibilityLabel(isOn ? "\(String(localized: label)), on" : "\(String(localized: label)), off")
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -143,34 +138,37 @@ private struct SunRaysGlyph: View {
 private struct CrescentGlyph: View {
     let color: Color
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 7.5, height: 7.5)
-            .overlay(
-                Circle()
-                    .fill(color)
-                    .frame(width: 6.5, height: 6.5)
-                    .offset(x: 2.3, y: -0.7)
-                    .blendMode(.destinationOut)
-            )
-            .compositingGroup()
+        CutDisc(color: color) {
+            Circle()
+                .fill(color)
+                .frame(width: 6.5, height: 6.5)
+                .offset(x: 2.3, y: -0.7)
+        }
     }
 }
 
 private struct StripedDiscGlyph: View {
     let color: Color
     var body: some View {
+        CutDisc(color: color) {
+            VStack(spacing: 0.9) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Rectangle().fill(color).frame(width: 7.5, height: 0.8)
+                }
+            }
+        }
+    }
+}
+
+/// A disc with `cut` taken out of it.
+private struct CutDisc<Cut: View>: View {
+    let color: Color
+    @ViewBuilder let cut: Cut
+    var body: some View {
         Circle()
             .fill(color)
             .frame(width: 7.5, height: 7.5)
-            .overlay(
-                VStack(spacing: 0.9) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        Rectangle().fill(color).frame(width: 7.5, height: 0.8)
-                    }
-                }
-                .blendMode(.destinationOut)
-            )
+            .overlay(cut.blendMode(.destinationOut))
             .compositingGroup()
     }
 }

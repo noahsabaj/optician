@@ -47,6 +47,13 @@ final class DisplayReconfigurationTests: XCTestCase {
         XCTAssertTrue(change([(1, .setMainFlag), (2, .setMainFlag)]).needsModes)
     }
 
+    /// The menu offers Disconnect by how many screens would be left lit.
+    func testAMirrorOrADisplayTurnedOffChangesWhatCanBeDone() {
+        XCTAssertTrue(change([(1, .setModeFlag), (2, .mirrorFlag)]).changesUse)
+        XCTAssertTrue(change([(2, .disabledFlag)]).changesUse)
+        XCTAssertFalse(change([(1, .setModeFlag), (2, .movedFlag)]).changesUse)
+    }
+
     /// Two calls for one display add up.
     func testCallsForOneDisplayAddUp() {
         let both = change([(2, .removeFlag), (2, .addFlag)])

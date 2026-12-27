@@ -121,7 +121,7 @@ final class CoreBrightnessService: ObservableObject {
         guard let c = blueLightClient else { return }
         c.setPrivateBool("setEnabled:", on)
         nightShiftEnabled = on
-        PresetService.shared.noteNightShiftChange()
+        PresetService.shared.noteChange(of: .nightShift)
     }
 
     func setTrueTone(_ on: Bool) {

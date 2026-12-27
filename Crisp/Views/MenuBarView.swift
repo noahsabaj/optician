@@ -56,12 +56,6 @@ enum PanelOpenGuard {
     /// Ignore bare resign-key dismissals until this instant: WindowServer steals key focus briefly after some
     /// settle operations.
     static var resignKeyGraceUntil = Date.distantPast
-    /// True while a SwiftUI `Menu` (e.g. a row's ⋯) tracks: it renders outside the panel frame, so a
-    /// click on it would read as an outside click.
-    static var isMenuTracking = false
-    /// True while an in-panel confirmation alert shows, so a resign-key can't tear the panel down
-    /// mid-decision.
-    static var isConfirmationActive = false
 
     /// Suppresses auto-dismiss now, and until `seconds` after the returned closure runs: a system dialog gives the
     /// key focus back late. The late reset leaves a window that opened since alone (a caller can wrap a whole soft
@@ -303,9 +297,9 @@ extension Color {
 /// Group label in the native menu idiom ("Known Networks", "Energy Mode"): a small semibold caption above a
 /// group of rows.
 struct SectionHeader: View {
-    let title: String
+    let title: LocalizedStringResource
     var body: some View {
-        Text(LocalizedStringKey(title))
+        Text(title)
             .font(.callout)
             .fontWeight(.semibold)
             .foregroundStyle(Color.groupHeader)
@@ -317,23 +311,19 @@ struct SectionHeader: View {
 
 // MARK: - ExpandableRow
 
+/// A row that opens a section of the panel in place.
 struct ExpandableRow: View {
     let icon: String
-    var iconColor: Color = .blue
-    var iconActive: Bool = true
-    let label: String
+    let label: LocalizedStringResource
     var subtitle: String? = nil
-    @Binding var isExpanded: Bool
-
-    /// Resolve the key through NSLocalizedString: Text(String) does not auto-localize.
-    private var localizedLabel: String {
-        NSLocalizedString(label, comment: "")
-    }
+    let section: PanelSection
+    @ObservedObject var state: PanelSectionState
 
     var body: some View {
+        let isExpanded = state.isOpen(section)
         HStack {
-            MenuItemIcon(systemName: icon, color: iconColor, active: iconActive)
-            Text(localizedLabel).font(.body)
+            MenuItemIcon(systemName: icon, active: false)
+            Text(label).font(.body)
             Spacer()
             if let sub = subtitle, !sub.isEmpty {
                 Text(sub)
@@ -348,7 +338,7 @@ struct ExpandableRow: View {
         // Hover highlight only; the native "Other Networks" header stays flat when expanded (just the chevron
         // rotates).
         .panelRowButton(toggle)
-        .disclosureLabel(localizedLabel, isExpanded: isExpanded)
+        .disclosureLabel(String(localized: label), isExpanded: isExpanded)
         .accessibilityValue(subtitle ?? "")
         .accessibilityHint("Click to expand or collapse this section")
     }
@@ -356,7 +346,7 @@ struct ExpandableRow: View {
     /// Content and window move as one: SwiftUI interpolates the layout, the panel window tracks it via
     /// onGeometryChange.
     private func toggle() {
-        withAnimation(.panelResize) { isExpanded.toggle() }
+        withAnimation(.panelResize) { state.toggle(section) }
     }
 }
 

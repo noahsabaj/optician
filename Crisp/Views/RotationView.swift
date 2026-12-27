@@ -43,17 +43,12 @@ final class RotationController: ObservableObject {
 
 struct RotationHeadBlock: View {
     @ObservedObject var controller: RotationController
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
 
     var body: some View {
         if controller.isAvailable {
-            ExpandableRow(
-                icon: "rotate.right",
-                iconActive: false,
-                label: "Rotation",
-                subtitle: controller.current.label,
-                isExpanded: state.openBinding(\.rotationOpenIDs, controller.display.displayID)
-            )
+            ExpandableRow(icon: "rotate.right", label: "Rotation", subtitle: controller.current.label,
+                          section: .rotation(controller.display.displayID), state: state)
             .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in
                 controller.reload()
             }

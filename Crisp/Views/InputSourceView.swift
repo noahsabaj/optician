@@ -55,19 +55,15 @@ extension InputSwitchService {
 
 struct InputHeadBlock: View {
     @ObservedObject var display: DisplayInfo
-    @ObservedObject var state: PanelSectionState
+    let state: PanelSectionState
     @ObservedObject private var service = InputSwitchService.shared
 
     var body: some View {
         Group {
             if service.isAvailable(for: display) {
-                ExpandableRow(
-                    icon: "cable.connector",
-                    iconActive: false,
-                    label: "Input",
-                    subtitle: service.macInput[display.displayUUID].map(inputLabel),
-                    isExpanded: state.openBinding(\.inputOpenIDs, display.displayID)
-                )
+                ExpandableRow(icon: "cable.connector", label: "Input",
+                              subtitle: service.macInput[display.displayUUID].map(inputLabel),
+                              section: .input(display.displayID), state: state)
             }
         }
         .task { await service.refreshInput(display) }
@@ -85,7 +81,7 @@ struct InputBodyBlock: View {
     @StateObject private var choice = InputChoice()
 
     private var uuid: String { display.displayUUID }
-    private var isOpen: Bool { state.inputOpenIDs.contains(display.displayID) }
+    private var isOpen: Bool { state.isOpen(.input(display.displayID)) }
 
     var body: some View {
         if service.isAvailable(for: display) { list }
