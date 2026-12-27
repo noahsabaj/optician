@@ -10,15 +10,24 @@ import QuartzCore
 final class EDROverlayManager {
     static let shared = EDROverlayManager()
 
-    private struct Overlay {
+    /// Above this a factor is a boost; below it, rounding around 1.0.
+    static let boostThreshold = 1.001
+
+    @MainActor
+    private final class Overlay {
         let window: NSWindow
         let layer: CAMetalLayer
-        var factor: Double
+        var factor = 1.0
         var timer: Timer?
-        var revealed: Bool = false
-        var presentsPending: Int = 0
-        var lastPresentActivity: Date = Date()
-        var renderPending: Bool = false
+        var revealed = false
+        var presentsPending = 0
+        var lastPresentActivity = Date()
+        var renderPending = false
+
+        init(window: NSWindow, layer: CAMetalLayer) {
+            self.window = window
+            self.layer = layer
+        }
     }
 
     private var overlays: [CGDirectDisplayID: Overlay] = [:]
@@ -26,36 +35,25 @@ final class EDROverlayManager {
     private lazy var commandQueue = device?.makeCommandQueue()
 
     private init() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(screenParametersChanged),
-            name: NSApplication.didChangeScreenParametersNotification,
-            object: nil
-        )
+        NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            self?.screenParametersChanged()
+        }
     }
 
     /// Once a window exists it stays at factor 1.0: reopening the EDR surface can flash the display, so crossing
-    /// 100% must not churn windows (docs/brightness-notes.md). Teardown is removeOverlay. False when a needed
-    /// overlay could not be created, so callers can revert the toggle.
-    @discardableResult
-    func setFactor(_ factor: Double, for displayID: CGDirectDisplayID) -> Bool {
+    /// 100% must not churn windows (docs/brightness-notes.md). Teardown is removeOverlay.
+    func setFactor(_ factor: Double, for displayID: CGDirectDisplayID) {
         let clamped = max(1.0, factor)
-        if overlays[displayID] == nil {
-            guard clamped > 1.001 else { return true }
-            guard makeOverlay(for: displayID) else { return false }
-        }
-        guard var overlay = overlays[displayID] else { return false }
-        guard abs(overlay.factor - clamped) > 0.005 else { return true }
+        if overlays[displayID] == nil, clamped > Self.boostThreshold { makeOverlay(for: displayID) }
+        guard let overlay = overlays[displayID], abs(overlay.factor - clamped) > 0.005 else { return }
         overlay.factor = clamped
-        overlays[displayID] = overlay
         render(for: displayID)
-        return true
     }
 
     func removeOverlay(for displayID: CGDirectDisplayID) {
-        overlays[displayID]?.timer?.invalidate()
-        overlays[displayID]?.window.close()
-        overlays.removeValue(forKey: displayID)
+        guard let overlay = overlays.removeValue(forKey: displayID) else { return }
+        overlay.timer?.invalidate()
+        overlay.window.close()
     }
 
     func removeAll() {
@@ -67,9 +65,8 @@ final class EDROverlayManager {
         for displayID in Array(overlays.keys) { render(for: displayID) }
     }
 
-    private func makeOverlay(for displayID: CGDirectDisplayID) -> Bool {
-        guard let screen = NSScreen.screen(for: displayID),
-              let device else { return false }
+    private func makeOverlay(for displayID: CGDirectDisplayID) {
+        guard let screen = NSScreen.screen(for: displayID), let device else { return }
 
         let window = NSWindow(
             contentRect: screen.frame,
@@ -108,35 +105,37 @@ final class EDROverlayManager {
         window.contentView = host
         window.orderFrontRegardless()
 
-        overlays[displayID] = Overlay(window: window, layer: metalLayer, factor: 1.0, timer: nil, revealed: false)
+        let overlay = Overlay(window: window, layer: metalLayer)
+        overlays[displayID] = overlay
 
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.render(for: displayID) }
         }
         RunLoop.main.add(timer, forMode: .common)
-        overlays[displayID]?.timer = timer
+        overlay.timer = timer
 
         // Anti-flash fallback: reveal after a beat in case the first frame's completion handler is slow.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.revealWindow(for: displayID)
         }
-        return true
+    }
+
+    private func align(_ overlay: Overlay, to screen: NSScreen) {
+        guard overlay.window.frame != screen.frame else { return }
+        overlay.window.setFrame(screen.frame, display: true)
+        overlay.layer.frame = CGRect(origin: .zero, size: screen.frame.size)
     }
 
     private func render(for displayID: CGDirectDisplayID) {
-        guard var overlay = overlays[displayID] else { return }
+        guard let overlay = overlays[displayID] else { return }
         // Self-heal: a reconfiguration mid-transition can park the overlay over a neighboring display
         // (docs/brightness-notes.md). Re-align on every tick.
-        if let screen = NSScreen.screen(for: displayID), overlay.window.frame != screen.frame {
-            overlay.window.setFrame(screen.frame, display: true)
-            overlay.layer.frame = CGRect(origin: .zero, size: screen.frame.size)
-        }
+        if let screen = NSScreen.screen(for: displayID) { align(overlay, to: screen) }
         // At most two presents outstanding, so nextDrawable() never blocks main (docs/brightness-notes.md). The
         // counter resets after 1s of silence (display asleep mid-flight) so the keep-alive never stalls.
         if overlay.presentsPending >= 2 {
             if Date().timeIntervalSince(overlay.lastPresentActivity) < 1.0 {
                 overlay.renderPending = true
-                overlays[displayID] = overlay
                 return
             }
             overlay.presentsPending = 0
@@ -146,7 +145,6 @@ final class EDROverlayManager {
               let drawable = overlay.layer.nextDrawable() else { return }
         overlay.presentsPending += 1
         overlay.renderPending = false
-        overlays[displayID] = overlay
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
@@ -158,10 +156,9 @@ final class EDROverlayManager {
         encoder.endEncoding()
         drawable.addPresentedHandler { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self, var done = self.overlays[displayID] else { return }
+                guard let self, let done = self.overlays[displayID] else { return }
                 done.presentsPending = max(0, done.presentsPending - 1)
                 done.lastPresentActivity = Date()
-                self.overlays[displayID] = done
                 if done.renderPending { self.render(for: displayID) }
             }
         }
@@ -178,24 +175,18 @@ final class EDROverlayManager {
 
     /// Visible once the first frame landed (or the fallback fires), so the raw EDR clear color never shows before the filter composites.
     private func revealWindow(for displayID: CGDirectDisplayID) {
-        guard var overlay = overlays[displayID], !overlay.revealed else { return }
+        guard let overlay = overlays[displayID], !overlay.revealed else { return }
         overlay.revealed = true
-        overlays[displayID] = overlay
         overlay.window.alphaValue = 1
     }
 
-    @objc private func screenParametersChanged() {
-        var toRemove: [CGDirectDisplayID] = []
+    private func screenParametersChanged() {
         for (displayID, overlay) in overlays {
-            guard let screen = NSScreen.screen(for: displayID) else {
-                overlay.timer?.invalidate()
-                overlay.window.close()
-                toRemove.append(displayID)
-                continue
+            if let screen = NSScreen.screen(for: displayID) {
+                align(overlay, to: screen)
+            } else {
+                removeOverlay(for: displayID)
             }
-            overlay.window.setFrame(screen.frame, display: true)
-            overlay.layer.frame = CGRect(origin: .zero, size: screen.frame.size)
         }
-        for id in toRemove { overlays.removeValue(forKey: id) }
     }
 }
