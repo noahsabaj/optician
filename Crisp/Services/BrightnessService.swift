@@ -146,6 +146,21 @@ final class BrightnessService: @unchecked Sendable {
     /// For `channels` and the sets below. Taken after ddcPumpLock where both are held.
     private let ddcAvailableLock = NSLock()
 
+    /// A monitor's maximum saved by UUID, as VolumeService does (#446): a write can come before the first good read.
+    private static let maxPrefix = "crisp.brightnessMax.uuid."
+
+    /// The raw value of 100%: what the monitor said, else what it said last time, else 100, which most use.
+    private func maxValue(for displayID: CGDirectDisplayID) -> UInt16 {
+        ddcAvailableLock.withLock {
+            if let known = channels[displayID]?.maxValue { return known }
+            let saved = CGHelpers.uuidString(for: displayID)
+                .flatMap { UserDefaults.standard.object(forKey: Self.maxPrefix + $0) as? Int }
+            let value = saved.flatMap(UInt16.init(exactly:)) ?? 100
+            channels[displayID, default: Channel()].maxValue = value
+            return value
+        }
+    }
+
     /// UUIDs the user routed onto software brightness for good. A monitor that acks DDC writes but never
     /// applies them can never trip the three-failed-writes latch. The whole 0-100 range takes the gamma path.
     private static let forcedSoftwareKey = "crisp.brightnessForcedSoftware"
@@ -190,16 +205,19 @@ final class BrightnessService: @unchecked Sendable {
             // A failed read does not mean DDC is unavailable: many monitors accept writes but never answer reads
             // (docs/ddc-notes.md). Leave availability undetermined so the write path decides.
             guard let result, result.max > 0 else { return }
-            let firstRead: Bool? = self.ddcPumpLock.withLock {
+            let known: (firstRead: Bool, maxValue: UInt16?)? = self.ddcPumpLock.withLock {
                 guard self.ddcOperationGeneration.isCurrentTopology(readToken, for: displayID) else { return nil }
                 return self.ddcAvailableLock.withLock {
-                    let firstRead = self.channels[displayID]?.available != true
+                    let was = self.channels[displayID] ?? Channel()
                     self.channels[displayID, default: Channel()].available = true
                     self.channels[displayID]?.maxValue = result.max
-                    return firstRead
+                    return (was.available != true, was.maxValue)
                 }
             }
-            guard let firstRead else { return }
+            guard let (firstRead, knownMax) = known else { return }
+            if knownMax != result.max, let uuid = CGHelpers.uuidString(for: displayID) {
+                UserDefaults.standard.set(Int(result.max), forKey: Self.maxPrefix + uuid)
+            }
             if firstRead {
                 Self.log.notice("display \(displayID, privacy: .public): DDC brightness read ok \(result.current, privacy: .public)/\(result.max, privacy: .public), brightness over DDC")
             }
@@ -446,12 +464,10 @@ final class BrightnessService: @unchecked Sendable {
         pumps[displayID]?.pending = nil
         pumps[displayID]?.lastWrite = .now()
 
-        // Denormalize to the native DDC range; unknown max defaults to 100.
-        let knownMax = ddcAvailableLock.withLock { channels[displayID]?.maxValue } ?? 100
         DDCService.shared.writeAsync(
             displayID: displayID,
             command: DDCService.brightnessVCP,
-            value: DDCService.raw(percent: target.percent, max: knownMax)
+            value: DDCService.raw(percent: target.percent, max: maxValue(for: displayID))
         ) { success in
             if success {
                 self.ddcWriteSucceeded(target, for: displayID)
