@@ -145,7 +145,7 @@ final class MirroredModeService: ObservableObject {
         }
         active.removeValue(forKey: physicalID)
         activePhysicalIDs.remove(physicalID)
-        await waitForDisplayOffline(vdID)
+        await ReconfigEvents.shared.waitUntilOffline(vdID)
         return true
     }
 
@@ -299,10 +299,5 @@ final class MirroredModeService: ObservableObject {
         let seen = CGHelpers.allModes(of: virtualID)
         Self.log.error("setLooksLike \(width)x\(height) on \(virtualID): gave up after 10 attempts, \(seen.count) modes enumerated, HiDPI twin \(seen.contains(where: isTwin) ? "present (apply failed)" : "never minted")")
         return false
-    }
-
-    private func waitForDisplayOffline(_ displayID: CGDirectDisplayID) async {
-        guard CGHelpers.onlineDisplays().contains(displayID) else { return }
-        await ReconfigEvents.shared.next(for: displayID, matching: .removeFlag, timeout: 1.5)
     }
 }

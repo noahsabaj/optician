@@ -62,6 +62,15 @@ final class ReconfigEvents {
             }
         }
     }
+
+    /// For a virtual display that was let go: teardown is async, on WindowServer's time. Waits for up to 1.5 s and
+    /// says whether it left the online list.
+    @discardableResult
+    func waitUntilOffline(_ displayID: CGDirectDisplayID) async -> Bool {
+        guard CGHelpers.onlineDisplays().contains(displayID) else { return true }
+        await next(for: displayID, matching: .removeFlag, timeout: 1.5)
+        return !CGHelpers.onlineDisplays().contains(displayID)
+    }
 }
 
 @MainActor

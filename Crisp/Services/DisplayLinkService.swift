@@ -58,10 +58,6 @@ enum DisplayLinkService {
         guard await CGHelpers.runWithTimeout(seconds: 10, fallback: false, operation: {
             apply(format, to: displayID, scope: scope)
         }) else { return false }
-        for _ in 0..<20 {
-            if formats(for: displayID)?.current == format { return true }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        return false
+        return await CGHelpers.poll(20) { formats(for: displayID)?.current == format }
     }
 }
