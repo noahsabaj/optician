@@ -13,8 +13,9 @@ final class InputSwitchService: ObservableObject {
 
     /// Inputs each monitor's capabilities string lists, by display uuid. Read once: it takes 10 to 30 s on some.
     @Published private(set) var listed: [String: [UInt16]]
-    @Published private(set) var reading: Set<String> = []
-    private var readTasks: [String: Task<Void, Never>] = [:]
+    /// Monitors whose capabilities string is being read.
+    var reading: Set<String> { Set(readTasks.keys) }
+    @Published private var readTasks: [String: Task<Void, Never>] = [:]
     /// When a monitor last gave no capabilities string. That read takes 10 to 30 s, so it is not repeated at
     /// every open of the list; it is tried again after 10 minutes, a reconnect or Brightness Control: Hardware.
     private var unanswered: [CGDirectDisplayID: Date] = [:]
@@ -35,8 +36,7 @@ final class InputSwitchService: ObservableObject {
         listed = Self.load(defaults.dictionary(forKey: listedKey))
         let inputs = (defaults.dictionary(forKey: macInputKey) as? [String: Int] ?? [:])
             .compactMapValues(UInt16.init(exactly:))
-        let marked = Set(defaults.stringArray(forKey: markedKey) ?? [])
-        store = MacInputStore(inputs: inputs, marked: marked)
+        store = MacInputStore(inputs: inputs, marked: defaults.savedSet(markedKey))
     }
 
     // MARK: - Queries
@@ -90,8 +90,7 @@ final class InputSwitchService: ObservableObject {
         if let last = unanswered[displayID], Date().timeIntervalSince(last) < 600 { return }
         if let task = readTasks[uuid] { return await task.value }
         let task = Task {
-            reading.insert(uuid)
-            defer { reading.remove(uuid); readTasks[uuid] = nil }
+            defer { readTasks[uuid] = nil }
             guard let capabilities = await DDCService.shared.readCapabilities(displayID: displayID) else {
                 unanswered[displayID] = Date()
                 return
@@ -135,13 +134,9 @@ final class InputSwitchService: ObservableObject {
     /// Switches, then disconnects so macOS frees the space. Returns whether it disconnected: not on Intel, and
     /// not for the last display, where it still switches (decided 2026-10-05: the user goes to the other computer).
     func switchInput(_ display: DisplayInfo, to value: UInt16) async -> Result<Bool, SwitchError> {
-        let uuid = display.displayUUID
         let displayID = display.displayID
-        if store.shouldRead(uuid),
-           let current = await DDCService.shared.readInput(displayID: displayID) {
-            if store.recordRead(current, for: uuid) { saveMacInput() }
-        }
-        guard let returnInput = store.inputs[uuid] else { return .failure(.macInputUnknown) }
+        await refreshInput(display)
+        guard let returnInput = store.inputs[display.displayUUID] else { return .failure(.macInputUnknown) }
         guard value != returnInput else { return .success(false) }
         guard await DDCService.shared.writeInput(displayID: displayID, value: value) else {
             return .failure(.writeFailed)
@@ -167,7 +162,7 @@ final class InputSwitchService: ObservableObject {
         let result = await toggle.reconnect(uuid: uuid)
         guard case .success = result, let returnInput else { return result }
         // One write: the monitor re-links to this Mac (a 1.5 s hot plug drop).
-        guard let displayID = Self.onlineDisplayID(uuid: uuid) else { return result }
+        guard let displayID = CGHelpers.onlineDisplay(uuid: uuid) else { return result }
         let written = await DDCService.shared.writeInputAfterReconnect(displayID: displayID, value: returnInput)
         Self.log.notice("display \(uuid, privacy: .public) reconnected, input \(returnInput, privacy: .public) written: \(written, privacy: .public)")
         return result
@@ -175,13 +170,9 @@ final class InputSwitchService: ObservableObject {
 
     // MARK: - Private
 
-    private static func onlineDisplayID(uuid: String) -> CGDirectDisplayID? {
-        CGHelpers.onlineDisplays().first { CGHelpers.uuidString(for: $0) == uuid }
-    }
-
     private func saveMacInput() {
         UserDefaults.standard.set(store.inputs.mapValues(Int.init), forKey: macInputKey)
-        UserDefaults.standard.set(Array(store.marked), forKey: markedKey)
+        UserDefaults.standard.save(store.marked, forKey: markedKey)
     }
 
     private func save(_ values: [String: [UInt16]], forKey key: String) {

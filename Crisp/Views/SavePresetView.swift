@@ -99,7 +99,7 @@ struct SavePresetForm: View {
     private var connectionDetail: String? {
         guard let editing else { return nil }
         let names = editing.displays.filter { $0.connected == false }.compactMap { entry in
-            DisplayManagerAccessor.shared.displays.first { $0.displayUUID == entry.displayUUID }?.name
+            DisplayManagerAccessor.shared.displays.withUUID(entry.displayUUID)?.name
                 ?? PhysicalDisplayToggleService.shared.disconnected.first { $0.uuid == entry.displayUUID }?.name
                 ?? VirtualDisplayService.shared.configs.first { entry.matchesDisplay(uuid: $0.displayUUID) }?.name
         }

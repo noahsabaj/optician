@@ -222,33 +222,13 @@ final class DisplayModeController: ObservableObject {
         let displayID = display.displayID
         guard Self.switching.insert(displayID).inserted else { done(); return }
         Task { @MainActor in
-            var success: Bool
-            if mode.id < 0 {
-                // Synthetic beyond-cap stop (#65, negative id): MirroredModeService renders it on a hidden
-                // virtual display.
-                success = await MirroredModeService.shared.apply(
-                    display: display, width: mode.width, height: mode.height)
-            } else {
-                // Leaving a mirrored stop: unmirror first or the mode change hits the virtual source; fail if
-                // the unmirror fails.
-                var unmirrored = true
-                if MirroredModeService.shared.isActive(for: displayID) {
-                    unmirrored = await MirroredModeService.shared.restore(display: display)
-                }
-                if unmirrored {
-                    MirroredModeService.shared.forgetSaved(for: display)
-                    success = await ResolutionService.shared.setDisplayMode(mode, for: displayID)
-                    if !success {
-                        try? await Task.sleep(nanoseconds: 200_000_000)
-                        success = await ResolutionService.shared.setDisplayMode(mode, for: displayID)
-                    }
-                } else {
-                    success = false
-                }
+            var success = await ResolutionService.shared.switchDisplay(display, to: mode)
+            // Once more for the display's own modes, not for a mirror that did not start or end.
+            if !success, mode.id >= 0, !MirroredModeService.shared.isActive(for: displayID) {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                success = await ResolutionService.shared.switchDisplay(display, to: mode)
             }
             if success {
-                // Optimistic: only moves the checkmark; the reconfiguration callback re-reads the real mode.
-                display.currentDisplayMode = mode
                 errorMessage = nil
             } else {
                 show(error: String(localized: "Unable to switch to \(mode.resolutionString), please try again"))

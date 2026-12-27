@@ -213,7 +213,7 @@ final class HotkeyService {
         let displayID = display.displayID
         Self.log.info("hidpi toggle: switching display \(displayID) to \(target.width)x\(target.height) hidpi=\(target.isHiDPI)")
         Task { @MainActor in
-            guard await ResolutionService.shared.setDisplayMode(target, for: displayID) else { return }
+            guard await ResolutionService.shared.switchDisplay(display, to: target) else { return }
             // Says which mode the shortcut landed on (#369); only after the switch,
             // so the banner sits on the screen's new edge.
             BrightnessHUDService.shared.show(

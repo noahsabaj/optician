@@ -1,6 +1,17 @@
 import Foundation
 import os
 
+/// True for the first call only, from whatever thread: for two that race to finish the same thing.
+func firstCallOnly() -> @Sendable () -> Bool {
+    let called = OSAllocatedUnfairLock(initialState: false)
+    return {
+        called.withLock { called in
+            defer { called = true }
+            return !called
+        }
+    }
+}
+
 enum DisplayTrialOutcome: Equatable, Sendable { case kept, wentBack, failed }
 
 /// A display change shown for a few seconds and taken back unless the user keeps it, as System Settings does.
@@ -22,13 +33,7 @@ struct DisplayTrial: Sendable {
             return .failed
         }
         // Keep and go back can race at the deadline; only the first one acts.
-        let decided = OSAllocatedUnfairLock(initialState: false)
-        let decide: @Sendable () -> Bool = {
-            decided.withLock { done in
-                defer { done = true }
-                return !done
-            }
-        }
+        let decide = firstCallOnly()
         let goBack = goBack
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + seconds + grace) {
             if decide() { goBack() }

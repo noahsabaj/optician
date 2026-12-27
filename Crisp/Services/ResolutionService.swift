@@ -109,8 +109,24 @@ final class ResolutionService: @unchecked Sendable {
 
     // MARK: - Apply
 
+    /// Puts a display on a mode of its list, or on a Smooth Scaling stop (negative id, #65). A mirrored size is left
+    /// first, or WindowServer sends the change to the hidden virtual display; when that fails the size stays.
+    func switchDisplay(_ display: DisplayInfo, to mode: DisplayMode) async -> Bool {
+        let mirrored = MirroredModeService.shared
+        if mode.id < 0 {
+            guard await mirrored.apply(display: display, width: mode.width, height: mode.height) else { return false }
+        } else {
+            guard await mirrored.restore(physicalID: display.displayID) else { return false }
+            mirrored.forgetSaved(for: display)
+            guard await setDisplayMode(mode, for: display.displayID) else { return false }
+        }
+        // Optimistic: moves the checkmark now, the reconfiguration callback reads the real mode.
+        display.currentDisplayMode = mode
+        return true
+    }
+
     /// Mirror-aware: applies to the mirror source. See docs/display-notes.md (ResolutionService).
-    func setDisplayMode(_ mode: DisplayMode, for displayID: CGDirectDisplayID) async -> Bool {
+    private func setDisplayMode(_ mode: DisplayMode, for displayID: CGDirectDisplayID) async -> Bool {
         let applied = await applyDisplayMode(mode, for: displayID)
         if applied { rememberForWake(mode, on: displayID) }
         return applied

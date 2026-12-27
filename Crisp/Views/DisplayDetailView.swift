@@ -26,8 +26,7 @@ final class DisplayProfileController: ObservableObject {
         refreshActiveProfileName()
         // Never call MonitorPanel's KVC getters from a SwiftUI body: they can spin the run loop and crash
         // AttributeGraph mid-update. Cache a snapshot.
-        presets = DisplayPresetService.shared.presets(for: display.displayID)
-        activePresetIndex = DisplayPresetService.shared.activePresetIndex(for: display.displayID)
+        (presets, activePresetIndex) = DisplayPresetService.shared.state(of: display.displayID)
     }
 
     func refreshActiveProfileName() {

@@ -385,12 +385,6 @@ enum DisplayIdentifierOverlay {
         w.orderFrontRegardless()
     }
 
-    /// Hides only if `displayID` is the one framed, so a hover-exit can't clear a border another thumbnail
-    /// just raised.
-    static func hide(for displayID: CGDirectDisplayID) {
-        if shownID == displayID { hide() }
-    }
-
     static func hide() {
         shownID = nil
         window?.orderOut(nil)

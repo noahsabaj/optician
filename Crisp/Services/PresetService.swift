@@ -28,7 +28,6 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         noteManualChange()
     }
 
-    func noteConnectionChange() { noteChange(of: .connection) }
     func noteNightShiftChange() { noteChange(of: .nightShift) }
 
     private let filename = "presets.json"
@@ -275,24 +274,18 @@ final class PresetService: ObservableObject, @unchecked Sendable {
             }) ?? candidate
             let currentMode = preferredRate == nil
                 ? display.currentDisplayMode : DisplayMode.currentMode(for: displayID)
-            let alreadyActive = currentMode?.width == mode.width
+            // Under a Smooth Scaling mirror (#65) the panel's own mode is not the size on screen.
+            let alreadyActive = !MirroredModeService.shared.isActive(for: displayID)
+                && currentMode?.width == mode.width
                 && currentMode?.height == mode.height
                 && currentMode?.isHiDPI == mode.isHiDPI
                 && (preferredRate == nil || abs((currentMode?.refreshRate ?? 0) - mode.refreshRate) < 0.5)
             if alreadyActive { return true }
-            // Unmirror first (#65) or WindowServer redirects the change to the
-            // virtual source; a failed unmirror leaves the resolution alone.
-            if MirroredModeService.shared.isActive(for: displayID),
-               await !MirroredModeService.shared.restore(display: display) { return false }
-            guard await ResolutionService.shared.setDisplayMode(mode, for: displayID) else { return false }
-            // refreshDisplays() does not re-read the mode of present displays: write it
-            // back (as the manual switch does) or the panel shows the old one.
-            display.currentDisplayMode = mode
-            return true
+            return await ResolutionService.shared.switchDisplay(display, to: mode)
         case .mirror:
             // A beyond-cap size (#65) never enumerates on the physical panel;
             // mirror mode is the only route there.
-            return await MirroredModeService.shared.apply(display: display, width: w, height: h)
+            return await ResolutionService.shared.switchDisplay(display, to: MirroredModeService.stopMode(width: w, height: h))
         case .unavailable:
             return false
         }
@@ -350,7 +343,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     private func mirrorSourceUUID(of display: DisplayInfo, in displays: [DisplayInfo]) -> String {
         if MirroredModeService.shared.isActive(for: display.displayID) { return "" }
         guard let sourceID = MirrorService.shared.mirrorSource(for: display.displayID),
-              let source = displays.first(where: { $0.displayID == sourceID }) else { return "" }
+              let source = displays.withID(sourceID) else { return "" }
         return CrispVirtualDisplayIdentity.canonicalUUID(source.presetUUID)
     }
 
@@ -413,10 +406,10 @@ final class PresetService: ObservableObject, @unchecked Sendable {
                 guard await virtual.setActive(false, configID: config.id) else { return nil }
                 continue
             }
-            guard let display = displays.first(where: { $0.displayUUID == uuid }) else { continue }
+            guard let display = displays.withUUID(uuid) else { continue }
             _ = await toggle.disconnect(display, fromPreset: true)
         }
-        toggle.displayManager?.refreshDisplays()
+        DisplayManagerAccessor.shared.manager?.refreshDisplays()
         let refreshed = DisplayManagerAccessor.shared.displays
         // refreshDisplays loads a returning display's modes in the background; the
         // resolution below needs them now.
@@ -467,9 +460,8 @@ final class PresetService: ObservableObject, @unchecked Sendable {
 
     /// A display's color as the card shows it (#226): the active reference preset, else the ICC profile.
     private func color(of display: DisplayInfo) -> PresetColor? {
-        let presets = DisplayPresetService.shared.presets(for: display.displayID)
+        let (presets, active) = DisplayPresetService.shared.state(of: display.displayID)
         guard presets.isEmpty else {
-            let active = DisplayPresetService.shared.activePresetIndex(for: display.displayID)
             return presets.first { $0.index == active }.map { .referencePreset(index: $0.index, name: $0.name) }
         }
         return ColorProfileService.shared.currentProfileURL(for: display.displayID)
@@ -481,17 +473,14 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         let displayID = display.displayID
         switch color {
         case .referencePreset(let index, let name):
-            let service = DisplayPresetService.shared
+            let (presets, active) = DisplayPresetService.shared.state(of: displayID)
             guard let target = PresetColor.referencePresetIndex(
-                index: index, name: name,
-                in: service.presets(for: displayID).map { ($0.index, $0.name) }
+                index: index, name: name, in: presets.map { ($0.index, $0.name) }
             ) else {
                 Self.log.info("display \(displayID): reference preset \(index) \(name, privacy: .public) is gone")
                 return
             }
-            if service.activePresetIndex(for: displayID) != target {
-                service.setActivePreset(index: target, for: displayID)
-            }
+            if active != target { DisplayPresetService.shared.setActivePreset(index: target, for: displayID) }
         case .profile(let path):
             guard ColorProfileService.shared.currentProfileURL(for: displayID)?.path != path else { return }
             if !ColorProfileService.shared.setProfile(ICCProfile(url: URL(fileURLWithPath: path)), for: displayID) {

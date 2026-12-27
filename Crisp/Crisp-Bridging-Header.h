@@ -49,23 +49,12 @@
 @property (nonatomic, readonly) CGDirectDisplayID displayID;
 @end
 
-// MARK: - CGSDisplayMode (advanced resolution switching)
+// MARK: - CGS display modes (advanced resolution switching)
 
-typedef struct {
-    uint32_t modeID;
-    uint32_t width;
-    uint32_t height;
-    uint32_t depth;
-    double   refreshRate;
-    uint32_t flags;        // bit 0x20000 = HiDPI
-} CGSDisplayMode;
-
-typedef int CGSConnectionID_t;
 // arg1 is a CONFIG TOKEN from CGBeginDisplayConfiguration, NOT the connection id:
 // passing the connection id segfaults in checkCapacity() on macOS 26. Sequence:
 // CGBeginDisplayConfiguration -> this -> CGCompleteDisplayConfiguration.
 extern CGError CGSConfigureDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, int32_t modeNumber);
-extern CGSConnectionID_t CGSMainConnectionID(void);
 
 // CGDisplayCopyAllDisplayModes hides GPU-scaled HiDPI variants that collide
 // with a real EDID timing; this private list still carries them. Layout
@@ -112,7 +101,6 @@ extern CGError SLSSetDisplayRotation(CGDirectDisplayID display, int rotation);
 
 // A CF object: Create returns it +1, so Swift takes it with takeRetainedValue() and ARC releases it.
 typedef CFTypeRef IOAVServiceRef;
-extern IOAVServiceRef IOAVServiceCreate(CFAllocatorRef allocator);
 extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef allocator, io_service_t service);
 extern IOReturn IOAVServiceReadI2C(IOAVServiceRef service,
                                    uint32_t chipAddress,

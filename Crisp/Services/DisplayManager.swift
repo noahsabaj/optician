@@ -91,7 +91,8 @@ class DisplayManager: ObservableObject {
 
     init() {
         DisplayManagerAccessor.shared.manager = self
-        PhysicalDisplayToggleService.shared.displayManager = self
+        // Made before the first refresh, which re-applies the disconnects it loads.
+        _ = PhysicalDisplayToggleService.shared
         refreshDisplays()
         setupReconfigCallback()
         // The CG callback fires before NSScreen.screens has a new display, so DisplayInfo.init can miss its
@@ -258,11 +259,9 @@ class DisplayManager: ObservableObject {
     /// password is asked only the first time Crisp sees a model (decided 2026-12-01); the Smooth Scaling
     /// switch asks again.
     private static let hiDPIAutoSeenKey = "crisp.hiDPIAutoEnableSeen"
-    private static var hiDPIAutoSeen: Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: hiDPIAutoSeenKey) ?? [])
-    }
+    private static var hiDPIAutoSeen: Set<String> { UserDefaults.standard.savedSet(hiDPIAutoSeenKey) }
     private static func markHiDPIAutoSeen(_ model: String) {
-        UserDefaults.standard.set(Array(hiDPIAutoSeen.union([model])), forKey: hiDPIAutoSeenKey)
+        UserDefaults.standard.save(hiDPIAutoSeen.union([model]), forKey: hiDPIAutoSeenKey)
     }
 
     private func autoEnableHiDPIIfNeeded(for display: DisplayInfo) async {
