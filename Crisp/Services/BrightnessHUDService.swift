@@ -44,28 +44,23 @@ final class BrightnessHUDService: @unchecked Sendable {
 
     // MARK: - Public API
 
-    func show(brightness: Double, on screen: NSScreen) {
-        show(level: brightness, image: .brightness, on: screen)
+    func show(brightness: Double, on displayID: CGDirectDisplayID) {
+        show(level: brightness, image: .brightness, on: displayID)
     }
 
     /// Shows a banner with words instead of a level (the HiDPI shortcut, #369).
     /// macOS 26 and later only: the OSDUIHelper bezel on 14 and 15 has no text.
-    func show(title: String, detail: String, on screen: NSScreen) {
-        guard !suppressed else { return }
-        if #available(macOS 26.0, *) {
-            OSDBannerService.shared.show(title: title, detail: detail, on: screen)
-        }
+    func show(title: String, detail: String, on displayID: CGDirectDisplayID) {
+        guard !suppressed, #available(macOS 26.0, *), let screen = NSScreen.screen(for: displayID) else { return }
+        OSDBannerService.shared.show(title: title, detail: detail, on: screen)
     }
 
-    func show(level: Double, image: OSDImage, on screen: NSScreen) {
-        guard !suppressed else { return }
+    func show(level: Double, image: OSDImage, on displayID: CGDirectDisplayID) {
+        guard !suppressed, let screen = NSScreen.screen(for: displayID) else { return }
         // macOS 26 draws the pre-Tahoe bezel for OSDUIHelper callers while its own HUD is a capsule under
         // the menu bar, so Crisp draws the capsule (#76); 14 and 15 keep the helper.
         if #available(macOS 26.0, *) {
             OSDBannerService.shared.show(level: level, image: image, on: screen)
-            return
-        }
-        guard let displayID = screen.displayIDIfKnown else {
             return
         }
 

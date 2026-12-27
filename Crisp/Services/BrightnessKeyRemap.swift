@@ -26,10 +26,10 @@ final class BrightnessKeyRemap: ObservableObject {
 
     private init() {}
 
-    /// At launch: puts the remap back, or clears one that a crash left.
+    /// At launch: puts the remap back, or clears one that a crash left. The hotkeys are registered after it.
     func start() {
         if UserDefaults.standard.bool(forKey: Self.defaultsKey) {
-            set(true)
+            turn(true)
         } else if UserDefaults.standard.bool(forKey: Self.presentKey) {
             take(out: true)
         }
@@ -42,17 +42,22 @@ final class BrightnessKeyRemap: ObservableObject {
     }
 
     func set(_ on: Bool) {
+        if turn(on) { HotkeyService.shared.syncRegistrations() }
+    }
+
+    @discardableResult
+    private func turn(_ on: Bool) -> Bool {
         conflict = false
         heardPress = false
         guard take(out: !on) else {
             conflict = on
-            return
+            return false
         }
         isOn = on
         UserDefaults.standard.set(on, forKey: Self.defaultsKey)
-        HotkeyService.shared.syncRegistrations()
         watchSession()
         Self.log.notice("brightness key remap \(on ? "on" : "off", privacy: .public)")
+        return true
     }
 
     func heard() {
@@ -83,9 +88,7 @@ final class BrightnessKeyRemap: ObservableObject {
         for (name, out) in [(NSWorkspace.sessionDidResignActiveNotification, true),
                             (NSWorkspace.sessionDidBecomeActiveNotification, false),
                             (NSWorkspace.didWakeNotification, false)] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.take(out: out) }
-            })
+            observers.append(center.onMain(name) { [weak self] in _ = self?.take(out: out) })
         }
     }
 }
