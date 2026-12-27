@@ -168,7 +168,7 @@ final class BlockClip: FlippedView {
 final class PanelBlock {
     let id: String
     let clip: FlippedView
-    let host: NSView
+    let host: CountedHostingView
     var contentHeight: CGFloat = 0
     let isOpen: () -> Bool
     var current: CGFloat = 0
@@ -180,7 +180,7 @@ final class PanelBlock {
     var liveInFlight = false
     var target: CGFloat { isOpen() ? contentHeight : 0 }
 
-    init(id: String, host: NSView, isOpen: @escaping () -> Bool) {
+    init(id: String, host: CountedHostingView, isOpen: @escaping () -> Bool) {
         self.id = id
         self.host = host
         self.isOpen = isOpen
@@ -208,6 +208,7 @@ final class PanelCanvas {
 
     private(set) var blocks: [PanelBlock] = []
     private var footer: PanelBlock?
+    private var allBlocks: [PanelBlock] { blocks + [footer].compactMap { $0 } }
     let viewport = PanelViewport(frame: .zero)
     let doc = FlippedView(frame: .zero)
     private let spring = FrameSpring()
@@ -255,6 +256,7 @@ final class PanelCanvas {
         viewport.addSubview(doc)
         shell.addSubview(viewport)
         if SystemLook.isMacOS27OrLater {
+            bottomEdge.frame = CGRect(x: 0, y: 0, width: width, height: Self.bottomEdgeWidth)
             bottomEdge.backgroundColor = Self.bottomEdgeColor.cgColor
             bottomEdge.zPosition = 1
             shell.layer?.addSublayer(bottomEdge)
@@ -291,17 +293,19 @@ final class PanelCanvas {
     }
 
     func setBlocks(_ newBlocks: [PanelBlock], footer newFooter: PanelBlock) {
-        for b in blocks { b.clip.removeFromSuperview() }
-        footer?.clip.removeFromSuperview()
+        for b in allBlocks { b.clip.removeFromSuperview() }
         blocks = newBlocks
         footer = newFooter
         for b in blocks { doc.addSubview(b.clip) }
         if let shell = viewport.superview { shell.addSubview(newFooter.clip) }
         tintBands()
-        for b in blocks + [newFooter] where b.isOpen() { _ = (b.host as? CountedHostingView)?.buildIfNeeded() }
-        measureAll()
-        for b in blocks { b.current = b.target }
-        footer?.current = footer?.target ?? 0
+        for b in allBlocks where b.isOpen() { _ = b.host.buildIfNeeded() }
+        for b in allBlocks { measure(b) }
+        settleBlocks()
+    }
+
+    private func settleBlocks() {
+        for b in allBlocks { b.current = b.target }
     }
 
     /// Reorders the existing display sections (an open on another screen puts that display first).
@@ -313,33 +317,33 @@ final class PanelCanvas {
         let sections = Dictionary(grouping: blocks.filter { owner($0) != nil }, by: { owner($0) ?? "" })
         guard sections.count == uuids.count else { return false }
         blocks = uuids.flatMap { sections[$0] ?? [] } + blocks.filter { owner($0) == nil }
-        for header in uuids.compactMap({ sections[$0]?.first }) {
-            header.host.layoutSubtreeIfNeeded()
-            header.contentHeight = header.host.fittingSize.height
-        }
+        for header in uuids.compactMap({ sections[$0]?.first }) { measure(header) }
         snapToTargets()
         return true
     }
 
     /// fittingSize right after init is nondeterministic; force layout first (docs/panel-resize.md,
     /// failure map #5).
-    func measureAll() {
-        for b in blocks + [footer].compactMap({ $0 }) {
-            b.host.layoutSubtreeIfNeeded()
-            b.contentHeight = b.host.fittingSize.height
-        }
+    private func measure(_ b: PanelBlock) {
+        b.host.layoutSubtreeIfNeeded()
+        b.contentHeight = b.host.fittingSize.height
+    }
+
+    /// hostSlack keeps this canvas taller than the content so BlockHost's top-glue pins it to the top; the
+    /// clip reveals only `current`.
+    private func hostFrame(of b: PanelBlock) -> NSRect {
+        NSRect(x: 0, y: 0, width: width, height: (b.contentHeight + hostSlack).rounded(.up))
     }
 
     /// Builds the blocks opened since the last pass and measures them. A block drawn the first time
     /// paints a frame late (failure map #6): give it one display pass at full size, clip still at 0.
     private func buildOpenedBlocks() {
         for b in blocks where b.isOpen() {
-            guard let host = b.host as? CountedHostingView, host.buildIfNeeded() else { continue }
-            host.layoutSubtreeIfNeeded()
-            b.contentHeight = host.fittingSize.height
-            host.frame = NSRect(x: 0, y: 0, width: width, height: (b.contentHeight + hostSlack).rounded(.up))
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
+            guard b.host.buildIfNeeded() else { continue }
+            measure(b)
+            b.host.frame = hostFrame(of: b)
+            b.host.layoutSubtreeIfNeeded()
+            b.host.displayIfNeeded()
         }
     }
 
@@ -358,9 +362,9 @@ final class PanelCanvas {
         b.contentHeight = height
         // A height report is a nested curtain animating inside the block: it needs live layout, so lift
         // its mute.
-        if let host = b.host as? CountedHostingView, host.muteLayout {
-            host.muteLayout = false
-            host.needsLayout = true
+        if b.host.muteLayout {
+            b.host.muteLayout = false
+            b.host.needsLayout = true
         }
         requestApply()
     }
@@ -380,8 +384,7 @@ final class PanelCanvas {
         buildOpenedBlocks()
         spring.cancel()
         pendingScalar = nil
-        for b in blocks { b.current = b.target }
-        if let f = footer { f.current = f.target }
+        settleBlocks()
         layoutNow()
         endFlightMuting()
         windowTight()
@@ -392,12 +395,12 @@ final class PanelCanvas {
         buildOpenedBlocks()
         let fromSum = blocks.reduce(0) { $0 + $1.current }
         let targetSum = blocks.reduce(0) { $0 + $1.target }
-        if let f = footer { f.current = f.target }
         guard abs(targetSum - fromSum) > 0.5 else {
-            for b in blocks { b.current = b.target }
+            settleBlocks()
             layoutNow()
             return
         }
+        if let f = footer { f.current = f.target }
         animFrom = blocks.map { $0.current }
         animTarget = blocks.map { $0.target }
         animFromSum = fromSum
@@ -425,10 +428,9 @@ final class PanelCanvas {
         // Mutes static blocks' SwiftUI layout during the flight (walking every host per clip resize
         // is too costly at 60-165Hz); the animating block stays live. Unmuted by endFlightMuting.
         for (i, b) in blocks.enumerated() {
-            (b.host as? CountedHostingView)?.muteLayout =
-                (animFrom[i] == animTarget[i]) && !b.liveInFlight
+            b.host.muteLayout = (animFrom[i] == animTarget[i]) && !b.liveInFlight
         }
-        (footer?.host as? CountedHostingView)?.muteLayout = true
+        footer?.host.muteLayout = true
         PanelCanvas.log.log("animate from=\(fromSum, format: .fixed(precision: 1)) to=\(targetSum, format: .fixed(precision: 1)) v0=\(self.spring.velocity, format: .fixed(precision: 1))")
         spring.animate(from: fromSum, to: targetSum)
     }
@@ -439,13 +441,9 @@ final class PanelCanvas {
         for b in blocks where b.host.alphaValue != 1 { b.host.alphaValue = 1 }
         fadeInIdx.removeAll()
         fadeOutIdx.removeAll()
-        for b in blocks {
-            (b.host as? CountedHostingView)?.muteLayout = false
+        for b in allBlocks {
+            b.host.muteLayout = false
             b.host.needsLayout = true
-        }
-        if let f = footer {
-            (f.host as? CountedHostingView)?.muteLayout = false
-            f.host.needsLayout = true
         }
     }
 
@@ -478,10 +476,7 @@ final class PanelCanvas {
             let h = y - cursor
             let clipR = NSRect(x: 0, y: cursor, width: width, height: h)
             if b.clip.frame != clipR { b.clip.frame = clipR }
-            // hostSlack keeps this canvas taller than the content so BlockHost's top-glue pins it to the
-            // top; the clip reveals only `current`.
-            let hostR = NSRect(x: 0, y: 0, width: width,
-                               height: (b.contentHeight + hostSlack).rounded(.up))
+            let hostR = hostFrame(of: b)
             if b.host.frame != hostR { b.host.frame = hostR }
             cursor = y
         }
@@ -511,13 +506,6 @@ final class PanelCanvas {
         let shellR = NSRect(x: sideMargin, y: (rootH - topMargin - shellH).rounded(),
                             width: width, height: shellH)
         if let shell = shellView, shell.frame != shellR { shell.frame = shellR }
-        let edgeR = CGRect(x: 0, y: 0, width: width, height: Self.bottomEdgeWidth)
-        if bottomEdge.frame != edgeR {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            bottomEdge.frame = edgeR
-            CATransaction.commit()
-        }
         // Shadow twin geometry (outset px, macOS 27 dark-mode bottom stroke, blur cut above the top
         // row): docs/panel-resize.md (Shadow twin).
         let px = 1 / max(panel.backingScaleFactor, 1)
@@ -610,14 +598,11 @@ final class PanelCanvas {
     /// blocks' clip layers, resolved against the current appearance.
     func tintBands() {
         let appearance = shellView?.effectiveAppearance ?? NSApp.effectiveAppearance
-        var band = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        var band: CGColor?
         appearance.performAsCurrentDrawingAppearance {
             band = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         }
-        for b in blocks where b.banded {
-            b.clip.wantsLayer = true
-            b.clip.layer?.backgroundColor = band
-        }
+        for b in blocks where b.banded { b.clip.layer?.backgroundColor = band }
     }
 
     func visibleScreenFrame() -> NSRect {
@@ -652,11 +637,9 @@ final class PanelCanvas {
     /// Warm-up pre-paint: draw every block once while invisible (failure map #6).
     func prePaint() {
         ignoreCap = true
-        for b in blocks { b.current = b.contentHeight }
-        footer?.current = footer?.contentHeight ?? 0
+        for b in allBlocks { b.current = b.contentHeight }
         // The window must hold every block at full height for this one paint.
-        let needed = blocks.reduce(topInset + docTopInset + docBottomInset) { $0 + $1.contentHeight }
-            + (footer?.contentHeight ?? 0) + bottomMargin
+        let needed = allBlocks.reduce(topInset + docTopInset + docBottomInset) { $0 + $1.contentHeight } + bottomMargin
         setWindowHeight(needed.rounded())
         layoutNow()
         panel?.display()

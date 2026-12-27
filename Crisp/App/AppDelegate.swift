@@ -885,7 +885,7 @@ extension AppDelegate {
 
     /// Content waits in `pending` until first open, unless `eager` (its view works while closed).
     private func hostPanelBlock<V: View>(_ id: String, eager: Bool = false,
-                                         @ViewBuilder _ content: () -> V) -> NSView {
+                                         @ViewBuilder _ content: () -> V) -> CountedHostingView {
         let root = AnyView(
             BlockHost(onHeight: { [weak self] h in self?.canvas.contentChanged(id, height: h) }) {
                 content()
