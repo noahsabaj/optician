@@ -275,24 +275,18 @@ final class PresetService: ObservableObject, @unchecked Sendable {
             }) ?? candidate
             let currentMode = preferredRate == nil
                 ? display.currentDisplayMode : DisplayMode.currentMode(for: displayID)
-            let alreadyActive = currentMode?.width == mode.width
+            // Under a Smooth Scaling mirror (#65) the panel's own mode is not the size on screen.
+            let alreadyActive = !MirroredModeService.shared.isActive(for: displayID)
+                && currentMode?.width == mode.width
                 && currentMode?.height == mode.height
                 && currentMode?.isHiDPI == mode.isHiDPI
                 && (preferredRate == nil || abs((currentMode?.refreshRate ?? 0) - mode.refreshRate) < 0.5)
             if alreadyActive { return true }
-            // Unmirror first (#65) or WindowServer redirects the change to the
-            // virtual source; a failed unmirror leaves the resolution alone.
-            if MirroredModeService.shared.isActive(for: displayID),
-               await !MirroredModeService.shared.restore(display: display) { return false }
-            guard await ResolutionService.shared.setDisplayMode(mode, for: displayID) else { return false }
-            // refreshDisplays() does not re-read the mode of present displays: write it
-            // back (as the manual switch does) or the panel shows the old one.
-            display.currentDisplayMode = mode
-            return true
+            return await ResolutionService.shared.switchDisplay(display, to: mode)
         case .mirror:
             // A beyond-cap size (#65) never enumerates on the physical panel;
             // mirror mode is the only route there.
-            return await MirroredModeService.shared.apply(display: display, width: w, height: h)
+            return await ResolutionService.shared.switchDisplay(display, to: MirroredModeService.stopMode(width: w, height: h))
         case .unavailable:
             return false
         }

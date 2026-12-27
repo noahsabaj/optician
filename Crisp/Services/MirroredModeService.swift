@@ -8,15 +8,13 @@ import os.log
 /// The size is kept per display UUID and put back when the display arrives (#232); rotated panels are
 /// unverified. See docs/display-notes.md (MirroredModeService).
 @MainActor
-final class MirroredModeService: ObservableObject {
+final class MirroredModeService {
     static let shared = MirroredModeService()
     private init() {}
 
     private static let log = Logger("mirroredmode")
 
     private var active: [CGDirectDisplayID: CGVirtualDisplay] = [:]
-
-    @Published private(set) var activePhysicalIDs: Set<CGDirectDisplayID> = []
 
     /// Serial-number marker stamped on every mirror virtual, alongside the shared 0xEEEE
     /// vendor stamp, so launch recovery can recognize a stray left by a crash.
@@ -38,7 +36,7 @@ final class MirroredModeService: ObservableObject {
         return Self.stopMode(width: shown.width, height: shown.height)
     }
 
-    /// A stop has no real mode: a negative id marks it, and `switchTo` routes it here.
+    /// A stop has no real mode: a negative id marks it, and `ResolutionService.switchDisplay` routes it here.
     static func stopMode(width: Int, height: Int) -> DisplayMode {
         DisplayMode(id: -Int32(width), width: width, height: height, pixelWidth: width * 2, pixelHeight: height * 2,
                     refreshRate: 0, isHiDPI: true)
@@ -74,7 +72,6 @@ final class MirroredModeService: ObservableObject {
             return false
         }
         active[physicalID] = virtualDisplay
-        activePhysicalIDs.insert(physicalID)
 
         guard await setLooksLike(width: width, height: height, on: virtualDisplay.displayID) else {
             Self.log.error("apply \(width)x\(height): setLooksLike failed on fresh virtual \(virtualDisplay.displayID)")
@@ -121,18 +118,11 @@ final class MirroredModeService: ObservableObject {
             return
         }
         Self.log.info("reapply \(size, privacy: .public) on \(display.displayID)")
-        if await apply(display: display, width: parts[0], height: parts[1]) {
-            // As the slider does after its own apply; else the panel still shows the size from before.
-            display.currentDisplayMode = Self.stopMode(width: parts[0], height: parts[1])
-        }
+        _ = await ResolutionService.shared.switchDisplay(display, to: Self.stopMode(width: parts[0], height: parts[1]))
     }
 
-    /// Unmirror first, then destroy: destroying the master of a live mirror is undefined.
-    @discardableResult
-    func restore(display: DisplayInfo) async -> Bool {
-        await restore(physicalID: display.displayID)
-    }
-
+    /// Unmirror first, then destroy: destroying the master of a live mirror is undefined. True when there is no
+    /// mirror.
     @discardableResult
     func restore(physicalID: CGDirectDisplayID) async -> Bool {
         guard let vdID = active[physicalID]?.displayID else { return true }
@@ -144,7 +134,6 @@ final class MirroredModeService: ObservableObject {
             return false
         }
         active.removeValue(forKey: physicalID)
-        activePhysicalIDs.remove(physicalID)
         await ReconfigEvents.shared.waitUntilOffline(vdID)
         return true
     }
@@ -155,7 +144,6 @@ final class MirroredModeService: ObservableObject {
         for (physicalID, virtualDisplay) in active
         where !online.contains(physicalID) || !online.contains(virtualDisplay.displayID) {
             active.removeValue(forKey: physicalID)
-            activePhysicalIDs.remove(physicalID)
         }
     }
 
@@ -184,8 +172,7 @@ final class MirroredModeService: ObservableObject {
     /// Frees a display left mirroring a stray mirror virtual (a crashed session's); unmirrors, we hold no
     /// object.
     func recoverStrandedMirrors() {
-        for id in CGHelpers.onlineDisplays() where CGDisplayVendorNumber(id) == VirtualDisplayService.crispVirtualVendorID
-            && CGDisplaySerialNumber(id) == Self.mirrorSerialMarker
+        for id in CGHelpers.onlineDisplays() where Self.isMirrorVirtual(id)
             && !active.values.contains(where: { $0.displayID == id }) {
             guard let target = MirrorService.shared.mirrorTargets(of: id) else { continue }
             Task { await MirrorService.shared.disableMirror(displayID: target) }
@@ -200,7 +187,6 @@ final class MirroredModeService: ObservableObject {
             }
         }
         active.removeAll()
-        activePhysicalIDs.removeAll()
     }
 
     // MARK: - Creation

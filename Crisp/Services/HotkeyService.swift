@@ -238,7 +238,7 @@ final class HotkeyService {
         }
         Self.log.info("hidpi toggle: switching display \(displayID) to \(target.width)x\(target.height) hidpi=\(target.isHiDPI)")
         Task { @MainActor in
-            guard await ResolutionService.shared.setDisplayMode(target, for: displayID),
+            guard await ResolutionService.shared.switchDisplay(display, to: target),
                   let screen = NSScreen.screen(for: displayID)
             else { return }
             // Says which mode the shortcut landed on (#369); only after the switch,
