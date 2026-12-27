@@ -29,11 +29,9 @@ struct AdvancedAboutTab: View {
             }
             .padding(.top, 14)
 
-            HStack(spacing: 8) {
-                Button(copied ? "Copied" : copying ? "Copying…" : "Copy Debug Info") { copyDebugInfo() }
-                    .disabled(copying)
-            }
-            .padding(.top, 18)
+            Button(copied ? "Copied" : copying ? "Copying…" : "Copy Debug Info") { copyDebugInfo() }
+                .disabled(copying)
+                .padding(.top, 18)
             Text("Copies versions, displays and the last 30 minutes of Crisp's log to the clipboard, for a bug report.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

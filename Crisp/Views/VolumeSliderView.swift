@@ -65,11 +65,15 @@ struct VolumeSliderView: View {
 struct CombinedVolumeBlock: View {
     let displays: [DisplayInfo]
 
+    /// Volume sliders are on and there is more than one to combine.
+    @MainActor
+    static func isPossible(_ displays: [DisplayInfo]) -> Bool {
+        SettingsService.shared.showVolumeSliders && displays.withVolume.count > 1
+    }
+
     @MainActor
     static func isShown(_ displays: [DisplayInfo]) -> Bool {
-        let settings = SettingsService.shared
-        return settings.showCombinedVolume && settings.showVolumeSliders
-            && displays.filter { !$0.isBuiltin && $0.volumeSupported }.count > 1
+        SettingsService.shared.showCombinedVolume && isPossible(displays)
     }
 
     var body: some View {

@@ -159,7 +159,7 @@ final class VolumeService: ObservableObject {
 
     /// The displays the volume keys drive, or empty to pass them through (#276).
     func volumeKeyTargets(in displays: [DisplayInfo]) -> [DisplayInfo] {
-        let candidates = displays.filter { !$0.isBuiltin && $0.volumeSupported }
+        let candidates = displays.withVolume
         guard !candidates.isEmpty else { return [] }
 
         guard let deviceID = audioValue(
@@ -246,4 +246,9 @@ final class VolumeService: ObservableObject {
         var settable: DarwinBoolean = false
         return AudioObjectIsPropertySettable(deviceID, &address, &settable) == noErr && settable.boolValue
     }
+}
+
+extension [DisplayInfo] {
+    /// The externals whose volume can be set over DDC.
+    @MainActor var withVolume: [DisplayInfo] { filter { !$0.isBuiltin && $0.volumeSupported } }
 }

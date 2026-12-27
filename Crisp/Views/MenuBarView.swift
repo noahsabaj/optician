@@ -453,10 +453,7 @@ struct SettingsView: View {
                     .panelRowInset()
             }
 
-            // Only where the combined volume slider can appear (volume sliders shown, two or more externals
-            // with DDC volume).
-            if settings.showVolumeSliders,
-               physicalDisplays.filter({ !$0.isBuiltin && $0.volumeSupported }).count > 1 {
+            if CombinedVolumeBlock.isPossible(physicalDisplays) {
                 PanelSwitch("Show Combined Volume", icon: "hifispeaker.2.fill", color: .blue,
                             isOn: $settings.showCombinedVolume.animation(.panelResize))
                     .panelRowInset()
@@ -477,7 +474,7 @@ struct SettingsView: View {
         }
         .padding(.vertical, 6)
         .onReceive(NotificationCenter.default.publisher(for: .crispPanelDidOpen)) { _ in
-            keyAccess = BrightnessKeyService.shared.access  // see keyAccess's declaration above
+            keyAccess = BrightnessKeyService.shared.access
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // Also refresh on reactivate, so the notice goes away after a grant.

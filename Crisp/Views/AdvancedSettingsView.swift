@@ -17,11 +17,6 @@ struct AdvancedGeneralTab: View {
         displayManager.displays.physical
     }
 
-    private var showsCombinedVolume: Bool {
-        settings.showVolumeSliders
-            && physicalDisplays.filter { !$0.isBuiltin && $0.volumeSupported }.count > 1
-    }
-
     private var hasBuiltinAndExternal: Bool {
         physicalDisplays.contains(where: { $0.isBuiltin }) && physicalDisplays.contains(where: { !$0.isBuiltin })
     }
@@ -105,7 +100,7 @@ struct AdvancedGeneralTab: View {
             }
             Section("Volume") {
                 Toggle("Show Volume Sliders", isOn: $settings.showVolumeSliders)
-                if showsCombinedVolume {
+                if CombinedVolumeBlock.isPossible(physicalDisplays) {
                     Toggle("Show Combined Volume", isOn: $settings.showCombinedVolume)
                 }
             }
@@ -179,10 +174,6 @@ struct AdvancedKeyboardTab: View {
 
     private let splitPermissions = KeyAccess.isSplit
 
-    private var volumeDisplays: [DisplayInfo] {
-        displayManager.displays.filter { !$0.isBuiltin && $0.volumeSupported }
-    }
-
     var body: some View {
         Form {
             Section {
@@ -194,7 +185,7 @@ struct AdvancedKeyboardTab: View {
                         Text("Selected displays only").tag(VolumeKeyTarget.selected)
                     }
                     if settings.volumeKeyTarget == .selected {
-                        ForEach(volumeDisplays) {
+                        ForEach(displayManager.displays.withVolume) {
                             Toggle($0.name, isOn: $settings.volumeKeySelectedDisplayUUIDs.contains($0.displayUUID))
                         }
                     }
