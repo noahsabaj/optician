@@ -12,7 +12,7 @@ final class DisplayPresetImageAdjustmentTests: XCTestCase {
          "displayUUID":"ABC","brightness":0.65}]}
         """.utf8)
         let preset = try JSONDecoder().decode(DisplayPreset.self, from: legacy)
-        XCTAssertFalse(preset.includesImageAdjustment)
+        XCTAssertFalse(preset.includes(.imageAdjustment))
         XCTAssertFalse(preset.includes(.imageAdjustment))
     }
 
@@ -22,7 +22,7 @@ final class DisplayPresetImageAdjustmentTests: XCTestCase {
         let preset = DisplayPreset(name: "Day", icon: "sun.max", displays: [entry])
         let data = try JSONEncoder().encode(preset)
         let decoded = try JSONDecoder().decode(DisplayPreset.self, from: data)
-        XCTAssertTrue(decoded.includesImageAdjustment)
+        XCTAssertTrue(decoded.includes(.imageAdjustment))
         XCTAssertEqual(decoded.displays.first?.imageAdjustment, GammaAdjustment())
     }
 

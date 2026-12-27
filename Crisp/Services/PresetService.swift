@@ -8,8 +8,8 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     private static let log = Logger("preset")
 
     @Published var presets: [DisplayPreset] = []
-    @Published var isApplying: Bool = false
-    @Published var applyingPresetID: UUID? = nil
+    @Published private(set) var applyingPresetID: UUID? = nil
+    var isApplying: Bool { applyingPresetID != nil }
 
     /// Preset the user last applied; checked in the UI until a manual change invalidates it. Session-only.
     @Published var activePresetID: UUID? = nil
@@ -21,19 +21,15 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         if activePresetID != nil { activePresetID = nil }
     }
 
-    /// Only a preset that controls connection (#211) stops being active when a display is turned on or off
-    /// outside a preset.
-    func noteConnectionChange() {
-        guard let id = activePresetID, presets.first(where: { $0.id == id })?.includesConnection == true else { return }
+    /// A display turned on or off (#211) or Night Shift switched outside a preset: only a preset that
+    /// controls it stops being the active one, so the switch does not uncheck presets it never touched.
+    func noteChange(of capture: PresetCapture) {
+        guard let id = activePresetID, presets.first(where: { $0.id == id })?.includes(capture) == true else { return }
         noteManualChange()
     }
 
-    /// Night Shift switched in Crisp outside a preset: only a preset that controls it stops
-    /// being the active one, so the switch does not uncheck presets it never touched.
-    func noteNightShiftChange() {
-        guard let id = activePresetID, presets.first(where: { $0.id == id })?.nightShift != nil else { return }
-        noteManualChange()
-    }
+    func noteConnectionChange() { noteChange(of: .connection) }
+    func noteNightShiftChange() { noteChange(of: .nightShift) }
 
     private let filename = "presets.json"
 
@@ -85,17 +81,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     func updatePreset(id: UUID) {
         guard let index = presets.firstIndex(where: { $0.id == id }) else { return }
         let existing = presets[index]
-        let captured = captureCurrentState(
-            name: existing.name, icon: existing.icon,
-            includeResolution: existing.includesResolution,
-            includeBrightness: existing.includesBrightness,
-            includeArrangement: existing.includesArrangement,
-            includeImageAdjustment: existing.includesImageAdjustment,
-            includeHDR: existing.includesHDR,
-            includeConnection: existing.includesConnection,
-            includeColor: existing.includesColor,
-            includeNightShift: existing.includes(.nightShift)
-        )
+        let captured = captureCurrentState(name: existing.name, icon: existing.icon, captures: existing.captures)
         presets[index].displays = DisplayPreset.updatedEntries(old: existing.displays, captured: captured.displays)
         presets[index].nightShift = captured.nightShift
         savePresets()
@@ -134,13 +120,8 @@ final class PresetService: ObservableObject, @unchecked Sendable {
                 e.clear(capture)
                 return e
             }
-            if capture == .connection, PhysicalDisplayToggleService.shared.isDisconnected(uuid: entry.displayUUID) {
-                e.connected = false
-                return e
-            }
-            if capture == .connection,
-               let config = VirtualDisplayService.shared.configs.first(where: { entry.matchesDisplay(uuid: $0.displayUUID) }),
-               !VirtualDisplayService.shared.isActive(config.id) {
+            if capture == .connection, PhysicalDisplayToggleService.shared.isDisconnected(uuid: entry.displayUUID)
+                || VirtualDisplayService.shared.inactiveConfigs.contains(where: { entry.matchesDisplay(uuid: $0.displayUUID) }) {
                 e.connected = false
                 return e
             }
@@ -161,11 +142,10 @@ final class PresetService: ObservableObject, @unchecked Sendable {
                            into e: inout DisplayPresetEntry) {
         switch capture {
         case .resolution:
-            let mode = live.currentDisplayMode
-            e.width = mode?.width ?? live.pixelWidth
-            e.height = mode?.height ?? live.pixelHeight
-            e.isHiDPI = mode?.isHiDPI ?? false
-            e.refreshRate = mode?.refreshRate
+            e.width = live.currentSize.width
+            e.height = live.currentSize.height
+            e.isHiDPI = live.currentDisplayMode?.isHiDPI ?? false
+            e.refreshRate = live.currentDisplayMode?.refreshRate
         case .brightness:
             e.brightness = live.brightness / 100.0
         case .arrangement:
@@ -181,7 +161,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         case .color:
             e.color = color(of: live)
         case .nightShift:
-            break  // setCapture stores it on the preset
+            break  // one for the whole Mac: the callers store it on the preset
         }
     }
 
@@ -189,12 +169,8 @@ final class PresetService: ObservableObject, @unchecked Sendable {
 
     func applyPreset(_ preset: DisplayPreset) async {
         guard !isApplying else { return }
-        isApplying = true
         applyingPresetID = preset.id
-        defer {
-            isApplying = false
-            applyingPresetID = nil
-        }
+        defer { applyingPresetID = nil }
 
         applyFailure = nil
         var refused: [PresetApplyFailure.Refusal] = []
@@ -326,14 +302,7 @@ final class PresetService: ObservableObject, @unchecked Sendable {
     /// mirrors (MirroredModeService).
     private func unmirrorBeforeReconfigure(of preset: DisplayPreset) async {
         let displays = DisplayManagerAccessor.shared.displays
-        let virtual = VirtualDisplayService.shared
-        let toggle = PhysicalDisplayToggleService.shared
-        let inactiveVirtual = virtual.configs.filter { !virtual.isActive($0.id) }.map(\.displayUUID)
-        let connPlan = preset.connectionPlan(
-            online: Set(displays.filter(\.isOnline).map(\.presetUUID)),
-            disconnected: Set(toggle.disconnected.map(\.uuid) + inactiveVirtual)
-        )
-        let disconnecting = Set(connPlan.disconnect)
+        let disconnecting = Set(connectionPlan(of: preset).disconnect)
         let currentMirrors = currentHardwareMirrors(in: displays)
 
         for display in displays where display.isOnline {
@@ -414,6 +383,14 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         }
     }
 
+    private func connectionPlan(of preset: DisplayPreset) -> PresetConnectionPlan {
+        preset.connectionPlan(
+            online: Set(DisplayManagerAccessor.shared.displays.filter(\.isOnline).map(\.presetUUID)),
+            disconnected: Set(PhysicalDisplayToggleService.shared.disconnected.map(\.uuid)
+                              + VirtualDisplayService.shared.inactiveConfigs.map(\.displayUUID))
+        )
+    }
+
     /// Turns displays on and off first (#211), so the other settings land on the saved display set; returns
     /// the display list after.
     private func applyConnection(of preset: DisplayPreset) async -> [DisplayInfo]? {
@@ -421,11 +398,8 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         let virtual = VirtualDisplayService.shared
         let virtualConfigs = Dictionary(uniqueKeysWithValues: virtual.configs.map { ($0.displayUUID, $0) })
         let displays = DisplayManagerAccessor.shared.displays
-        let inactiveVirtual = virtual.configs.filter { !virtual.isActive($0.id) }.map(\.displayUUID)
-        let plan = preset.connectionPlan(
-            online: Set(displays.filter(\.isOnline).map(\.presetUUID)),
-            disconnected: Set(toggle.disconnected.map(\.uuid) + inactiveVirtual)
-        )
+        // Asked again: unmirroring ran since the last time.
+        let plan = connectionPlan(of: preset)
         // Reconnects first, so a swap never trips the last-screen guard.
         for uuid in plan.reconnect {
             if let config = virtualConfigs[uuid] {
@@ -457,38 +431,16 @@ final class PresetService: ObservableObject, @unchecked Sendable {
 
     /// Snapshots the online displays into a new preset; an excluded attribute is stored nil and left alone
     /// on apply.
-    func captureCurrentState(name: String, icon: String,
-                             includeResolution: Bool = true,
-                             includeBrightness: Bool = true,
-                             includeArrangement: Bool = true,
-                             includeImageAdjustment: Bool = false,
-                             includeHDR: Bool = false,
-                             includeConnection: Bool = false,
-                             includeColor: Bool = false,
-                             includeNightShift: Bool = false) -> DisplayPreset {
+    func captureCurrentState(name: String, icon: String, captures: Set<PresetCapture>) -> DisplayPreset {
         let displays = DisplayManagerAccessor.shared.displays
-        var entries: [DisplayPresetEntry] = displays.compactMap { display in
-            guard display.isOnline else { return nil }
-            let mode = display.currentDisplayMode
-            return DisplayPresetEntry(
-                displayUUID: display.presetUUID,
-                width: includeResolution ? (mode?.width ?? display.pixelWidth) : nil,
-                height: includeResolution ? (mode?.height ?? display.pixelHeight) : nil,
-                isHiDPI: includeResolution ? (mode?.isHiDPI ?? false) : nil,
-                refreshRate: includeResolution ? mode?.refreshRate : nil,
-                brightness: includeBrightness ? display.brightness / 100.0 : nil,
-                arrangementX: includeArrangement ? display.bounds.origin.x : nil,
-                arrangementY: includeArrangement ? display.bounds.origin.y : nil,
-                imageAdjustment: includeImageAdjustment ? imageAdjustment(of: display) : nil,
-                hdr: includeHDR ? hdr(of: display) : nil,
-                connected: includeConnection ? true : nil,
-                color: includeColor ? color(of: display) : nil,
-                mirrorSourceUUID: includeArrangement ? mirrorSourceUUID(of: display, in: displays) : nil
-            )
+        var entries = displays.filter(\.isOnline).map { display in
+            var entry = DisplayPresetEntry(displayUUID: display.presetUUID)
+            for capture in captures { recapture(capture, from: display, in: displays, into: &entry) }
+            return entry
         }
-        if includeConnection { entries += offEntries(excluding: entries) }
+        if captures.contains(.connection) { entries += offEntries(excluding: entries) }
         var preset = DisplayPreset(name: name, icon: icon, displays: entries)
-        if includeNightShift { preset.nightShift = CoreBrightnessService.shared.nightShiftEnabled }
+        if captures.contains(.nightShift) { preset.nightShift = CoreBrightnessService.shared.nightShiftEnabled }
         return preset
     }
 
@@ -496,10 +448,9 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         var result = PhysicalDisplayToggleService.shared.disconnected
             .filter { record in !entries.contains { $0.matchesDisplay(uuid: record.uuid) } }
             .map { DisplayPresetEntry(displayUUID: $0.uuid, connected: false) }
-        let virtual = VirtualDisplayService.shared
         let recorded = Set((entries + result).map(\.stableDisplayUUID))
-        result += virtual.configs
-            .filter { !virtual.isActive($0.id) && !recorded.contains($0.displayUUID) }
+        result += VirtualDisplayService.shared.inactiveConfigs
+            .filter { !recorded.contains($0.displayUUID) }
             .map { DisplayPresetEntry(displayUUID: $0.displayUUID, connected: false) }
         return result
     }

@@ -53,6 +53,11 @@ class DisplayInfo: ObservableObject, Identifiable {
         return uuid ?? "v\(vendorNumber)-m\(modelNumber)-s\(serialNumber)"
     }
 
+    /// The size in use. The pixel size is from when the entry was made.
+    var currentSize: (width: Int, height: Int) {
+        (currentDisplayMode?.width ?? pixelWidth, currentDisplayMode?.height ?? pixelHeight)
+    }
+
     /// The highest non-HiDPI resolution, in CG's rotated space (portrait on a 90/270 display, like
     /// availableModes). The pixel size until those are loaded.
     private(set) var nativeResolution: (width: Int, height: Int)

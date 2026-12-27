@@ -66,14 +66,7 @@ struct SavePresetForm: View {
     @State private var presetName: String = ""
     @State private var selectedIcon: String = "display"
     @State private var selectedColor: String = "blue"
-    @State private var includeResolution: Bool = true
-    @State private var includeBrightness: Bool = true
-    @State private var includeArrangement: Bool = true
-    @State private var includeImageAdjustment: Bool = false
-    @State private var includeHDR: Bool = false
-    @State private var includeConnection: Bool = false
-    @State private var includeColor: Bool = false
-    @State private var includeNightShift: Bool = false
+    @State private var captures: Set<PresetCapture> = []
     /// Edit mode only: when on, Save re-captures current values.
     @State private var recaptureValues: Bool = false
     /// Global shortcut (#61), held until Save like name and icon; also works in the New Preset form.
@@ -93,25 +86,23 @@ struct SavePresetForm: View {
         _presetName = State(initialValue: editing?.name ?? "")
         _selectedIcon = State(initialValue: editing?.icon ?? "display")
         _selectedColor = State(initialValue: editing?.colorName ?? "blue")
-        _includeResolution = State(initialValue: editing?.includesResolution ?? true)
-        _includeBrightness = State(initialValue: editing?.includesBrightness ?? true)
-        _includeArrangement = State(initialValue: editing?.includesArrangement ?? true)
-        _includeImageAdjustment = State(initialValue: editing?.includesImageAdjustment
-                                        ?? PresetService.shared.anyImageAdjustment)
-        _includeHDR = State(initialValue: editing?.includesHDR ?? false)
-        _includeColor = State(initialValue: editing?.includesColor ?? false)
-        _includeNightShift = State(initialValue: editing?.includes(.nightShift) ?? false)
-        _includeConnection = State(initialValue: editing?.includesConnection
-                                   ?? (!PhysicalDisplayToggleService.shared.disconnected.isEmpty
-                                       || VirtualDisplayService.shared.configs.contains {
-                                           !VirtualDisplayService.shared.isActive($0.id)
-                                       }))
+        _captures = State(initialValue: editing?.captures ?? Self.newPresetCaptures)
         _recordedShortcut = State(initialValue: editing?.shortcut)
     }
 
-    private var nothingSelected: Bool {
-        !includeResolution && !includeBrightness && !includeArrangement && !includeImageAdjustment
-            && !includeHDR && !includeConnection && !includeColor && !includeNightShift
+    /// The usual three, plus image adjustment and connection when there is something to capture.
+    private static var newPresetCaptures: Set<PresetCapture> {
+        var captures: Set<PresetCapture> = [.resolution, .brightness, .arrangement]
+        if PresetService.shared.anyImageAdjustment { captures.insert(.imageAdjustment) }
+        if !PhysicalDisplayToggleService.shared.disconnected.isEmpty || !VirtualDisplayService.shared.inactiveConfigs.isEmpty {
+            captures.insert(.connection)
+        }
+        return captures
+    }
+
+    private func captured(_ capture: PresetCapture) -> Binding<Bool> {
+        Binding(get: { captures.contains(capture) },
+                set: { if $0 { captures.insert(capture) } else { captures.remove(capture) } })
     }
 
     /// Stored resolution shown inline for a single display only; with several, specifics live in the
@@ -250,34 +241,34 @@ struct SavePresetForm: View {
                     .fontWeight(.semibold)
                     .foregroundColor(.secondary)
                 CaptureToggleRow(icon: "rectangle.on.rectangle", color: .blue,
-                                 label: "Resolution", detail: resolutionDetail, isOn: $includeResolution)
+                                 label: "Resolution", detail: resolutionDetail, isOn: captured(.resolution))
                 CaptureToggleRow(icon: "sun.max.fill", color: .orange,
-                                 label: "Brightness", detail: brightnessDetail, isOn: $includeBrightness)
+                                 label: "Brightness", detail: brightnessDetail, isOn: captured(.brightness))
                 CaptureToggleRow(icon: "display.2", color: .indigo,
-                                 label: "Arrangement", isOn: $includeArrangement)
-                if includeArrangement, let editing, editing.includesArrangement {
+                                 label: "Arrangement", isOn: captured(.arrangement))
+                if captures.contains(.arrangement), let editing, editing.includes(.arrangement) {
                     PresetArrangementThumbnail(preset: editing,
-                                               includeResolution: includeResolution,
-                                               includeBrightness: includeBrightness)
+                                               includeResolution: captures.contains(.resolution),
+                                               includeBrightness: captures.contains(.brightness))
                         .frame(height: 72)
                         .padding(.top, 18) // headroom for the hover name callout
                         .padding(.leading, 34)
                         .padding(.trailing, 4)
                 }
                 CaptureToggleRow(icon: "power", color: .green,
-                                 label: "Connection", detail: connectionDetail, isOn: $includeConnection)
+                                 label: "Connection", detail: connectionDetail, isOn: captured(.connection))
                 CaptureToggleRow(icon: "slider.horizontal.3", color: .teal,
-                                 label: "Image Adjustment", isOn: $includeImageAdjustment)
+                                 label: "Image Adjustment", isOn: captured(.imageAdjustment))
                 CaptureToggleRow(icon: "paintpalette.fill", color: .pink,
-                                 label: "Color Profile", isOn: $includeColor)
-                if editing?.includesHDR == true || PresetService.shared.anyHDRDisplay {
+                                 label: "Color Profile", isOn: captured(.color))
+                if editing?.includes(.hdr) == true || PresetService.shared.anyHDRDisplay {
                     CaptureToggleRow(icon: "tv.fill", color: .purple,
-                                     label: "HDR", isOn: $includeHDR)
+                                     label: "HDR", isOn: captured(.hdr))
                 }
                 if editing?.includes(.nightShift) == true || CoreBrightnessService.shared.nightShiftAvailable {
                     CaptureToggleRow(icon: "moon.fill", color: .orange, label: "Night Shift",
                                      detail: editing?.nightShift.map { $0 ? String(localized: "On") : String(localized: "Off") },
-                                     isOn: $includeNightShift)
+                                     isOn: captured(.nightShift))
                 }
             }
 
@@ -325,7 +316,7 @@ struct SavePresetForm: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isSaving || nothingSelected || presetName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(isSaving || captures.isEmpty || presetName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(12)
@@ -342,7 +333,7 @@ struct SavePresetForm: View {
 
     private func save() {
         let name = presetName.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, !nothingSelected else { return }
+        guard !name.isEmpty, !captures.isEmpty else { return }
 
         // Stop recording first: commitShortcut re-syncs hotkeys, a no-op while suspended.
         NotificationCenter.default.post(name: .crispStopShortcutRecording, object: nil)
@@ -352,32 +343,13 @@ struct SavePresetForm: View {
 
         if let editing {
             PresetService.shared.editPreset(
-                id: editing.id, name: name, icon: selectedIcon, colorName: selectedColor,
-                captures: Set([(PresetCapture.resolution, includeResolution),
-                               (.brightness, includeBrightness),
-                               (.arrangement, includeArrangement),
-                               (.imageAdjustment, includeImageAdjustment),
-                               (.hdr, includeHDR),
-                               (.connection, includeConnection),
-                               (.color, includeColor),
-                               (.nightShift, includeNightShift)].filter(\.1).map(\.0))
-            )
+                id: editing.id, name: name, icon: selectedIcon, colorName: selectedColor, captures: captures)
             if recaptureValues {
                 PresetService.shared.updatePreset(id: editing.id)
             }
             PresetService.shared.commitShortcut(recordedShortcut, forPresetID: editing.id)
         } else {
-            var preset = PresetService.shared.captureCurrentState(
-                name: name, icon: selectedIcon,
-                includeResolution: includeResolution,
-                includeBrightness: includeBrightness,
-                includeArrangement: includeArrangement,
-                includeImageAdjustment: includeImageAdjustment,
-                includeHDR: includeHDR,
-                includeConnection: includeConnection,
-                includeColor: includeColor,
-                includeNightShift: includeNightShift
-            )
+            var preset = PresetService.shared.captureCurrentState(name: name, icon: selectedIcon, captures: captures)
             preset.colorName = selectedColor
             PresetService.shared.addPreset(preset)
             PresetService.shared.commitShortcut(recordedShortcut, forPresetID: preset.id)
