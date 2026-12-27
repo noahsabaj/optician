@@ -38,7 +38,7 @@ A half-engaged HDR switch (preference recorded but the mode never actually appli
 
 On reconfiguration, the HDR-capability cache and DDC channel pairing both flush, and `reapplyAll` runs once, 1 s after the notification (mirrors the panel's own debounce, since mid-reconfig geometry and headroom reads are garbage). Neither wake nor reconfig auto-disables a lost-headroom display inline, because those reads are unreliable single samples; the headroom poll owns auto-disable, with its own debounce.
 
-`hdrSupportCache` exists because MPDisplay's HDR-capability read is a synchronous WindowServer round-trip (`SLSDisplaySupportsHDRMode`), and the HDR toggle view's body hits it on every render, up to 125x/s during a brightness glide; the cache clears only on screen reconfiguration, the only time capability or displayID assignment can change.
+Whether a display has HDR modes is cached (`BrightnessBoostService.State.supportsHDR`) because MPDisplay's HDR-capability read is a synchronous WindowServer round-trip (`SLSDisplaySupportsHDRMode`), and the HDR toggle view's body hits it on every render, up to 125x/s during a brightness glide; the cache clears only on screen reconfiguration, the only time capability or displayID assignment can change.
 
 On quit, overlays are simply dropped (they die with the process). HDR mode is left exactly as the user set it: it is an explicit per-display toggle, and boost no longer silently reverts it on exit.
 
