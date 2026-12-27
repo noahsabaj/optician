@@ -13,6 +13,10 @@ struct DisplayMode: Identifiable, Equatable {
     /// "Variable (up to NHz)" like System Settings.
     var isVariableRefresh: Bool = false
 
+    /// A Smooth Scaling stop (MirroredModeService.stopMode): not a real mode, so its ID is its width below zero. The
+    /// sign alone does not tell: Apple reserves the IDs from 0x80000000 for real modes, and those are negative here.
+    var isMirroredStop: Bool { id == -Int32(width) }
+
     // MARK: - Display strings
 
     var resolutionString: String {

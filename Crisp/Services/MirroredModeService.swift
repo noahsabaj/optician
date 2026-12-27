@@ -36,7 +36,7 @@ final class MirroredModeService {
         return Self.stopMode(width: shown.width, height: shown.height)
     }
 
-    /// A stop has no real mode: a negative id marks it, and `ResolutionService.switchDisplay` routes it here.
+    /// A stop has no real mode: its id marks it (`isMirroredStop`), and `ResolutionService.switchDisplay` routes it here.
     static func stopMode(width: Int, height: Int) -> DisplayMode {
         DisplayMode(id: -Int32(width), width: width, height: height, pixelWidth: width * 2, pixelHeight: height * 2,
                     refreshRate: 0, isHiDPI: true)

@@ -218,7 +218,7 @@ final class DisplayModeController: ObservableObject {
         Task { @MainActor in
             var success = await ResolutionService.shared.switchDisplay(display, to: mode)
             // Once more for the display's own modes, not for a mirror that did not start or end.
-            if !success, mode.id >= 0, !MirroredModeService.shared.isActive(for: displayID) {
+            if !success, !mode.isMirroredStop, !MirroredModeService.shared.isActive(for: displayID) {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 success = await ResolutionService.shared.switchDisplay(display, to: mode)
             }
@@ -371,7 +371,7 @@ final class DisplayModeController: ObservableObject {
         guard let target = stop(index, of: modes) else { return }
         // Already rendering this synthetic size? The id guard below misses it: while mirrored, currentMode
         // carries the virtual display's positive id.
-        if target.id < 0, let cur = currentMode,
+        if target.isMirroredStop, let cur = currentMode,
            cur.width == target.width, cur.height == target.height { return }
         // Keep refresh rate and scaling kind when offered (tolerant Hz match, see selectResolution).
         let mode = currentMode.flatMap { cur in

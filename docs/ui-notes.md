@@ -32,7 +32,7 @@ Past WindowServer's cap on scaled sizes (display-notes.md, MirroredModeService) 
 
 ## DisplayModeListView: beyond-cap synthetic stops
 
-Sizes past the same cap have no real HiDPI mode at all. smoothModes mints synthetic slider stops for them on the same 16px grid, using NEGATIVE ids so they can never collide with a real ioDisplayModeID or reach the CG apply path: switchTo routes a negative id to MirroredModeService instead, which renders the size on a hidden virtual display that the panel hardware-mirrors and downscales on scanout. This is gated on the dense smooth-scaling ladder being live; MirroredModeService.beyondCapStops decides which panels get stops at all, empty on uncapped panels so the slider is unchanged there.
+Sizes past the same cap have no real HiDPI mode at all. smoothModes mints synthetic slider stops for them on the same 16px grid, each with its width below zero as id, which no real ioDisplayModeID is (Apple reserves those from 0x80000000, also negative as Int32), so they never reach the CG apply path: switchTo routes them to MirroredModeService instead, which renders the size on a hidden virtual display that the panel hardware-mirrors and downscales on scanout. This is gated on the dense smooth-scaling ladder being live; MirroredModeService.beyondCapStops decides which panels get stops at all, empty on uncapped panels so the slider is unchanged there.
 
 ## DisplayModeListView: smoothModesPresent threshold
 

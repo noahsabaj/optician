@@ -66,7 +66,8 @@ class DisplayInfo: ObservableObject, Identifiable {
     let modelNumber: UInt32
     let serialNumber: UInt32
     /// The UUID macOS gave this ID: with the numbers above, what tells a swapped ID, which gets a new entry. Kept,
-    /// because macOS has none for a display that is off. nil only until macOS has one for a display that just came.
+    /// because macOS has none for a display that is off, and read again at each change (refreshKept). nil only until
+    /// macOS has one for a display that just came.
     private(set) var uuid: String?
     /// macOS drives this backlight itself (built-in, Studio Display): Crisp follows via
     /// DisplayServices, not DDC.
@@ -163,9 +164,12 @@ class DisplayInfo: ObservableObject, Identifiable {
         SettingsService.shared.setVolume(volume, forDisplayUUID: displayUUID)
     }
 
-    /// Position and main flag change while the entry stays. As in reloadCurrentMode, only a value that changed is
-    /// written: each write redraws every view of the display.
-    func refreshPlacement() {
+    /// What changes while the entry stays: position, main flag, and the UUID of a monitor that first showed a
+    /// placeholder identity (#91), not of one that shows it for a moment. As in reloadCurrentMode, only a value that
+    /// changed is published: each publish redraws every view of the display.
+    func refreshKept() {
+        if ScreenCount.hasPanel(vendor: CGDisplayVendorNumber(displayID), model: CGDisplayModelNumber(displayID)),
+           let live = CGHelpers.uuidString(for: displayID) { uuid = live }
         let bounds = CGDisplayBounds(displayID)
         if bounds != self.bounds { self.bounds = bounds }
         refreshMainFlag()

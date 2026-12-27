@@ -235,7 +235,7 @@ class DisplayManager: ObservableObject {
 
         let keptIDs = currentIDs.intersection(newIDSet).subtracting(swappedIDs)
         for display in updatedDisplays where keptIDs.contains(display.displayID) {
-            display.refreshPlacement()
+            display.refreshKept()
             // Reconfigurations can reset the macOS-side transfer table and lose gamma adjustments (#25).
             GammaService.shared.reapply(for: display.displayID)
         }
