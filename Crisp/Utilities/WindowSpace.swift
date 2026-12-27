@@ -19,18 +19,15 @@ enum WindowSpace {
         let place: MoveWindow
     }
 
+    /// All of them or none.
     private static let calls: Calls? = {
-        guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-              let connection = dlsym(skyLight, "SLSMainConnectionID"),
-              let managedDisplay = dlsym(skyLight, "SLSCopyManagedDisplayForWindow"),
-              let currentSpace = dlsym(skyLight, "SLSManagedDisplayGetCurrentSpace"),
-              let move = dlsym(skyLight, "SLSMoveWindowsToManagedSpace"),
-              let place = dlsym(skyLight, "SLSMoveWindow") else { return nil }
-        return Calls(connection: unsafeBitCast(connection, to: MainConnection.self),
-                     managedDisplay: unsafeBitCast(managedDisplay, to: CopyManagedDisplay.self),
-                     currentSpace: unsafeBitCast(currentSpace, to: CurrentSpace.self),
-                     move: unsafeBitCast(move, to: MoveToSpace.self),
-                     place: unsafeBitCast(place, to: MoveWindow.self))
+        func find<T>(_ name: String) -> T? { privateSymbol(PrivateFramework.skyLight, name, as: T.self) }
+        guard let connection: MainConnection = find("SLSMainConnectionID"),
+              let managedDisplay: CopyManagedDisplay = find("SLSCopyManagedDisplayForWindow"),
+              let currentSpace: CurrentSpace = find("SLSManagedDisplayGetCurrentSpace"),
+              let move: MoveToSpace = find("SLSMoveWindowsToManagedSpace"),
+              let place: MoveWindow = find("SLSMoveWindow") else { return nil }
+        return Calls(connection: connection, managedDisplay: managedDisplay, currentSpace: currentSpace, move: move, place: place)
     }()
 
     /// Moves the window into its screen's current Space when WindowServer has it on another

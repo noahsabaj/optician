@@ -16,9 +16,9 @@ final class MenuPanel: NSPanel {
         makeKey()
     }
 
-    /// A closed panel is only faded out, never ordered out (docs/DESIGN.md), so it stays key: after
-    /// a close by icon or Escape every key went to the hidden panel until a click elsewhere. Gives
-    /// the keyboard back to where it came from.
+    /// A closed panel stays in place at alpha 0 (AppDelegate.isPanelShown), and so stays key: after a
+    /// close by icon or Escape every key went to it until a click elsewhere. Gives the keyboard back
+    /// to where it came from.
     func handBackKey() {
         guard isKeyWindow else { return }
         if let window = previousKeyWindow, window.isVisible, window !== self {

@@ -4,7 +4,7 @@ import SwiftUI
 @available(macOS 26.0, *)
 @MainActor
 final class OSDBannerPanel: NSPanel {
-    /// Key only while the pointer is on the capsule; never on macOS 27 (key changes the glass).
+    /// See setHovering.
     override var canBecomeKey: Bool { !OSDBannerService.drawsMacOS27Capsule }
 
     let model = OSDBannerModel()
@@ -34,7 +34,7 @@ final class OSDBannerPanel: NSPanel {
         guard let glass, let root = contentView else { growTimer?.invalidate(); return }
         let t = CACurrentMediaTime() - growBegin
         let p = OSDBannerService.glassGrowInCurve.solve(min(t / OSDBannerService.glassGrowInDuration, 1))
-        let final = root.bounds.insetBy(dx: OSDBannerService.windowMargin, dy: OSDBannerService.windowMargin)
+        let final = OSDBannerService.capsuleRect(in: root)
         // Pinned at the middle of its top edge. Glass and rim are resized; the content is drawn at final
         // size and scaled, or its refraction band draws thinner than it settles at, a hard line that lifts
         // as the grow ends.
@@ -45,19 +45,19 @@ final class OSDBannerPanel: NSPanel {
         let rect = CGRect(x: final.midX - size.width / 2, y: final.maxY - size.height,
                           width: size.width, height: size.height)
         let scale = size.width / final.width
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        glass.view.frame = rect
-        glass.bevel.frame = rect
-        if let content = glass.faded.first?.delegate as? NSView {
-            content.frame = final
-            if let layer = content.layer {
-                let pivot = CGPoint(x: content.bounds.width / 2, y: content.bounds.height)
-                var transform = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
-                transform = CATransform3DScale(transform, scale, scale, 1)
-                layer.transform = CATransform3DTranslate(transform, -pivot.x, -pivot.y, 0)
+        CATransaction.withoutActions {
+            glass.view.frame = rect
+            glass.bevel.frame = rect
+            if let content = glass.faded.first?.delegate as? NSView {
+                content.frame = final
+                if let layer = content.layer {
+                    let pivot = CGPoint(x: content.bounds.width / 2, y: content.bounds.height)
+                    var transform = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
+                    transform = CATransform3DScale(transform, scale, scale, 1)
+                    layer.transform = CATransform3DTranslate(transform, -pivot.x, -pivot.y, 0)
+                }
             }
         }
-        CATransaction.commit()
         if t >= OSDBannerService.glassGrowInDuration { growTimer?.invalidate(); growTimer = nil }
     }
     /// When the running entry ends: `alphaValue` reads the interpolated value during a window animation, so
@@ -91,35 +91,23 @@ final class OSDBannerPanel: NSPanel {
             if alphaValue == 0 {
                 setFrame(Self.hidden(frame, inset: OSDBannerService.entryInset), display: false)
                 if let glass {
-                    CATransaction.begin(); CATransaction.setDisableActions(true)
-                    for rim in glass.rims { rim.opacity = Float(OSDBannerService.glassRimStart) }
-                    CATransaction.commit()
+                    CATransaction.withoutActions {
+                        for rim in glass.rims { rim.opacity = Float(OSDBannerService.glassRimStart) }
+                    }
                 }
             }
             orderFrontRegardless()
             if glass != nil {
                 setFrame(frame, display: false)
                 growCapsule()
-            } else {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = OSDBannerService.growDuration
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    animator().setFrame(frame, display: true)
-                }
-            }
-            if glass != nil {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = OSDBannerService.glassWindowInDuration
-                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.19, 0.26, 0.35, 1)
-                    animator().alphaValue = 1
-                }
+                NSAnimationContext.animate(OSDBannerService.glassWindowInDuration,
+                                           CAMediaTimingFunction(controlPoints: 0.19, 0.26, 0.35, 1)) { animator().alphaValue = 1 }
                 showGlass(true)
             } else {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = OSDBannerService.fadeInDuration
-                    ctx.timingFunction = OSDBannerService.fadeInCurve
-                    animator().alphaValue = 1
+                NSAnimationContext.animate(OSDBannerService.growDuration, CAMediaTimingFunction(name: .easeOut)) {
+                    animator().setFrame(frame, display: true)
                 }
+                NSAnimationContext.animate(OSDBannerService.fadeInDuration, OSDBannerService.fadeInCurve) { animator().alphaValue = 1 }
             }
         } else {
             setFrame(frame, display: false)
@@ -174,11 +162,8 @@ final class OSDBannerPanel: NSPanel {
     /// Measured: see docs/osd-notes.md (Badge fade).
     private func fadeBadge(to shown: Bool) {
         guard let badge else { return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = shown ? 0.29 : 0.35
-            ctx.timingFunction = shown
-                ? CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
-                : CAMediaTimingFunction(name: .linear)
+        NSAnimationContext.animate(shown ? 0.29 : 0.35,
+                                   shown ? CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1) : CAMediaTimingFunction(name: .linear)) {
             badge.animator().alphaValue = shown ? 1 : 0
         }
     }
@@ -237,7 +222,6 @@ final class OSDBannerPanel: NSPanel {
     /// Layers exist only once the window is on screen; retried on later run loop turns.
     private func openGlass(_ shown: Bool, attempt: Int = 0) {
         guard let glass else { return }
-        let service = OSDBannerService.self
         guard let layer = glass.tunedBackdrop() else {
             if shown && attempt < 10 {
                 DispatchQueue.main.async { [weak self] in
@@ -252,66 +236,25 @@ final class OSDBannerPanel: NSPanel {
             backdrop = layer
             startKeepAlive()
         }
-        let curve = shown ? service.glassInCurve : service.glassOutCurve
-        let inTime = service.glassInDuration
-        glass.ramp(layer, [
-            .init("inputBlurRadius", shown ? service.glassBlurStep : service.glassBlur.closed,
-                  shown ? service.glassBlurStepDuration : service.glassBlurOutDuration,
-                  shown ? service.glassInCurve : curve),
-            .init("inputBlurRadius", shown ? service.glassBlur.open : service.glassBlur.closed,
-                  shown ? service.glassBlurRiseDuration : 0.01,
-                  shown ? service.glassBlurInCurve : curve,
-                  delay: shown ? service.glassBlurRiseDelay : 0.01),
-            .init("inputInnerRefractionHeight",
-                  shown ? service.glassRefractionHeight.open : service.glassRefractionHeight.closed,
-                  shown ? service.glassRefractionHeightDuration : service.glassBendOutDuration,
-                  shown ? service.glassBendInCurve : curve),
-            .init("inputInnerRefractionAmount", shown ? service.glassBend.open : service.glassBend.closed,
-                  shown ? service.glassBendInDuration : service.glassBendOutDuration,
-                  shown ? service.glassBendInCurve : curve),
-            .init("inputFaceOpacity", shown ? service.glassTint.open : service.glassTint.closed,
-                  shown ? inTime : service.glassTintOutDuration, curve),
-            .init("inputKeyFillHighlightAmount",
-                  shown ? service.glassHighlight.open : service.glassHighlight.closed,
-                  shown ? service.glassRimInDuration : service.glassRimOutDuration,
-                  shown ? service.glassRimInCurve : curve)
-        ] + shimmerLegs(shown: shown, curve: curve))
-    }
-
-    private func shimmerLegs(shown: Bool, curve: CAMediaTimingFunction) -> [OSDGlassRamp.Leg] {
-        let service = OSDBannerService.self
-        guard service.drawsMacOS27Capsule else { return [] }
-        guard shown else {
-            // Nothing on the way out: sharpening under a leaving capsule reads as a pop. The entry's first
-            // leg resets it at alpha 0.
-            return []
-        }
-        return [
-            .init("backdropScale", service.glassBackdropScale, 0.01, curve),
-            .init("backdropScale", service.glassShimmerScale, service.glassShimmerDuration,
-                  service.glassSettleInCurve, delay: service.glassShimmerDelay),
-            .init("backdropScale", service.glassBackdropScale, service.glassShimmerReturnDuration,
-                  service.glassSettleInCurve, delay: service.glassShimmerReturnDelay)
-        ]
+        glass.ramp(layer, OSDBannerService.glassLegs(shown: shown))
     }
 
     private static func ramp(_ layer: CALayer, _ keyPath: String, to value: Any,
                              duration: TimeInterval, curve: CAMediaTimingFunction) {
         let from = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.setValue(value, forKeyPath: keyPath)
-        let animation = CABasicAnimation(keyPath: keyPath)
-        animation.fromValue = from
-        animation.toValue = value
-        animation.duration = duration
-        animation.timingFunction = curve
-        // Held at its end value, not removed: a finished ramp coming off the glass during the window fade
-        // drew a wide untoned blur.
-        animation.fillMode = .forwards
-        animation.isRemovedOnCompletion = false
-        layer.add(animation, forKey: keyPath)
-        CATransaction.commit()
+        CATransaction.withoutActions {
+            layer.setValue(value, forKeyPath: keyPath)
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.fromValue = from
+            animation.toValue = value
+            animation.duration = duration
+            animation.timingFunction = curve
+            // Held at its end value, not removed: a finished ramp coming off the glass during the window fade
+            // drew a wide untoned blur.
+            animation.fillMode = .forwards
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: keyPath)
+        }
     }
 
     private func stopAnimations() {
@@ -329,15 +272,10 @@ final class OSDBannerPanel: NSPanel {
         let service = OSDBannerService.self
         let reversed = glass != nil
         let duration = reversed ? service.glassWindowOutDuration : service.fadeOutDuration
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = duration
-            ctx.timingFunction = reversed ? service.glassWindowOutCurve : service.fadeOutCurve
-            animator().alphaValue = 0
-        }
+        NSAnimationContext.animate(duration, reversed ? service.glassWindowOutCurve : service.fadeOutCurve) { animator().alphaValue = 0 }
         showGlass(false)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = reversed ? service.glassOutDuration : service.exitShrinkDuration
-            ctx.timingFunction = reversed ? service.glassOutCurve : service.exitShrinkCurve
+        NSAnimationContext.animate(reversed ? service.glassOutDuration : service.exitShrinkDuration,
+                                   reversed ? service.glassOutCurve : service.exitShrinkCurve) {
             animator().setFrame(Self.hidden(frame,
                                             inset: reversed ? service.glassExitInset : service.exitInset,
                                             lift: reversed ? service.glassExitInset.height : service.hiddenLift),
@@ -457,6 +395,7 @@ final class OSDBevelView: NSView {
         edgeRing.cornerRadius = OSDBannerService.cornerRadius
         edgeRing.cornerCurve = .continuous
         edgeRing.borderColor = NSColor.white.cgColor
+        edgeRing.borderWidth = OSDBannerService.rimWidth
         edges.mask = edgeRing
         rings.addSublayer(edges)
         layer.addSublayer(rings)
@@ -472,19 +411,13 @@ final class OSDBevelView: NSView {
 
     /// Layers do not follow the window's grow and shrink on their own.
     private func layoutRim() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        edgeRing.frame = CGRect(origin: .zero, size: bounds.size)
-        edgeRing.borderWidth = OSDBannerService.rimWidth
-        edges.frame = CGRect(origin: .zero, size: bounds.size)
-        rings.frame = CGRect(origin: .zero, size: bounds.size)
-        inner.frame = CGRect(origin: .zero, size: bounds.size)
-        innerMask.frame = CGRect(origin: .zero, size: bounds.size)
-        if OSDBannerService.drawsSegmentedCapsule {
-            edgeRing.cornerRadius = bounds.height / 2
-            innerMask.cornerRadius = bounds.height / 2
+        CATransaction.withoutActions {
+            for layer in [edgeRing, edges, rings, inner, innerMask] { layer.frame = CGRect(origin: .zero, size: bounds.size) }
+            if OSDBannerService.drawsSegmentedCapsule {
+                edgeRing.cornerRadius = bounds.height / 2
+                innerMask.cornerRadius = bounds.height / 2
+            }
         }
-        CATransaction.commit()
     }
 }
 

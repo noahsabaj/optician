@@ -8,15 +8,14 @@ import os.log
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let log = Logger("app")
-    private var wakeObservers: [NSObjectProtocol] = []
     private var wakeTask: Task<Void, Never>?
     /// Set by didWake only: the True Tone re-assert is for a full wake, where the external is
     /// still training its link when macOS computes True Tone (#131).
     private var fullWakePending = false
-    private var screenObserver: NSObjectProtocol?
     private var repositionWorkItem: DispatchWorkItem?
     private var clickMonitor: Any?
     private var clickInterceptor: Any?
+    /// A SwiftUI Menu (a row's ⋯) opens outside the panel, so a click on it reads as an outside click.
     private var trackingMenu: NSMenu?
 
     // Declared above `displayManager`: DisplayManager() reads persisted keys at init, so this
@@ -36,8 +35,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// click-through, so isVisible stays true.
     private var isPanelShown = false
     private var externalStatePollTask: Task<Void, Never>?
-
-    var onWake: (() -> Void)?
 
     /// One-time migration of legacy `fd.*` UserDefaults keys into the `crisp.*`
     /// namespace, idempotent via a sentinel flag so existing installs keep their
@@ -110,38 +107,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DitherService.shared.reapply()
 
         // Record every display's mode as screens go down, so wake passes restore only what macOS moved.
-        // A display idle timeout posts screensDidSleep with no system sleep.
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name,
-                object: nil,
-                queue: .main
-            ) { _ in
-                MainActor.assumeIsolated { ResolutionService.shared.snapshotModesForSleep() }
-            })
+        for name in NSWorkspace.sleepNotifications {
+            NSWorkspace.shared.notificationCenter.onMain(name) { ResolutionService.shared.snapshotModesForSleep() }
         }
 
-        // screensDidWake counts as much as didWake: an idle timeout resets the transfer table (#82).
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    if name == NSWorkspace.didWakeNotification { self?.fullWakePending = true }
-                    self?.onWake?()
-                }
-            })
+        // An idle timeout resets the transfer table too (#82).
+        for name in NSWorkspace.wakeNotifications {
+            NSWorkspace.shared.notificationCenter.onMain(name) { [weak self] in
+                if name == NSWorkspace.didWakeNotification { self?.fullWakePending = true }
+                self?.startWakePasses()
+            }
         }
 
-        setupStartupBehavior()
         setupStatusItem()
 
         // Re-anchor the open panel when screens change: switching the main
         // display re-origins global coordinates, which would otherwise leave
         // the panel floating at a stale position.
-        screenObserver = NotificationCenter.default.addObserver(
+        NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
@@ -159,16 +142,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        // A SwiftUI Menu opens an AppKit menu outside the panel: suppress dismissal while any menu tracks.
         NotificationCenter.default.addObserver(
             forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
         ) { [weak self] note in
             // Main-queue post the compiler can't see, so the hop below reads as a race.
             nonisolated(unsafe) let menu = note.object as? NSMenu
-            Task { @MainActor in
-                PanelOpenGuard.isMenuTracking = true
-                self?.trackingMenu = menu
-            }
+            Task { @MainActor in self?.trackingMenu = menu }
         }
         NotificationCenter.default.addObserver(
             forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
@@ -176,7 +155,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Task { @MainActor in
                 // Outlast the outside-click monitor's async main-actor hop so it still sees tracking.
                 try? await Task.sleep(nanoseconds: 150_000_000)
-                PanelOpenGuard.isMenuTracking = false
                 self?.trackingMenu = nil
             }
         }
@@ -203,7 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let last = BrightnessService.shared.lastManualAdjustDate,
            Date().timeIntervalSince(last) < 3 { return }
         let autoBrightnessOn = AutoBrightnessService.shared.isEnabled
-        for display in visibleDisplays() {
+        for display in displayManager.displays.physical {
             // Skip any display something else is actively driving (#12 follow-up).
             if display.isBuiltin || autoBrightnessOn { continue }
             Task { await BrightnessService.shared.refreshBrightness(for: display) }
@@ -216,9 +194,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controlServer.stop()
-        for obs in wakeObservers {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-        }
         BrightnessKeyRemap.shared.stop()
         BrightnessKeyService.shared.stop()
         BrightnessBoostService.shared.prepareForTermination()
@@ -226,58 +201,50 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         VirtualDisplayService.shared.destroyAll()
     }
 
-    // MARK: - Startup behavior
+    // MARK: - Wake
 
-    private func setupStartupBehavior() {
-        onWake = { [weak self] in
-            guard let self, self.wakeTask == nil else { return }
-            let dm = self.displayManager
-            self.wakeTask = Task { @MainActor [weak self] in
-                defer {
-                    self?.wakeTask = nil
-                    self?.fullWakePending = false
-                }
-                // WindowServer needs 2 s to stabilize after wake.
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                dm.refreshDisplays()
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                // WindowServer keeps settling after wake: ICC restore and link retraining can clobber a fresh
-                // transfer table (#25). Three passes, increasing delays.
-                for delay: UInt64 in [0, 4_000_000_000, 8_000_000_000] {
-                    try? await Task.sleep(nanoseconds: delay)
-                    for display in dm.displays {
-                        BrightnessService.shared.reapplySoftwareBrightnessIfNeeded(for: display)
-                        GammaService.shared.reapplyIfNeeded(for: display)
-                        DisplayColorModeService.shared.restoreAfterWakeIfNeeded(for: display)
-                    }
-                    DitherService.shared.reapply()
-                    // Once per wake, at the first pass that lists an external: toggle True Tone so
-                    // macOS recomputes it (#131).
-                    if self?.fullWakePending == true, dm.displays.contains(where: { !$0.isBuiltin }) {
-                        self?.fullWakePending = false
-                        if CoreBrightnessService.shared.reassertTrueTone() {
-                            Self.log.notice("True Tone re-asserted after wake with an external display back (issue #131)")
-                        }
-                    }
-                }
-                BrightnessBoostService.shared.reapplyAll()
-                self?.renewPanelSurface()
+    private func startWakePasses() {
+        guard wakeTask == nil else { return }
+        let dm = displayManager
+        wakeTask = Task { @MainActor [weak self] in
+            defer {
+                self?.wakeTask = nil
+                self?.fullWakePending = false
             }
+            // WindowServer needs 2 s to stabilize after wake.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            dm.refreshDisplays()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            // WindowServer keeps settling after wake: ICC restore and link retraining can clobber a fresh
+            // transfer table (#25). Three passes, increasing delays.
+            for delay: UInt64 in [0, 4_000_000_000, 8_000_000_000] {
+                try? await Task.sleep(nanoseconds: delay)
+                for display in dm.displays {
+                    BrightnessService.shared.reapplySoftwareBrightnessIfNeeded(for: display)
+                    GammaService.shared.reapplyIfNeeded(for: display)
+                    DisplayColorModeService.shared.restoreAfterWakeIfNeeded(for: display)
+                }
+                DitherService.shared.reapply()
+                // Once per wake, at the first pass that lists an external: toggle True Tone so
+                // macOS recomputes it (#131).
+                if self?.fullWakePending == true, dm.displays.contains(where: { !$0.isBuiltin }) {
+                    self?.fullWakePending = false
+                    if CoreBrightnessService.shared.reassertTrueTone() {
+                        Self.log.notice("True Tone re-asserted after wake with an external display back (issue #131)")
+                    }
+                }
+            }
+            BrightnessBoostService.shared.reapplyAll()
+            self?.renewPanelSurface()
         }
     }
 
     // MARK: - Status item + panel
 
     private func setupStatusItem() {
-        // macOS 27 sizes a menu bar item around its image, and a square item is 11 pt narrower than a
-        // native one, which a fixed length can't follow.
-        let length = SystemLook.isMacOS27OrLater ? NSStatusItem.variableLength : NSStatusItem.squareLength
-        let item = NSStatusBar.system.statusItem(withLength: length)
+        // The action is for accessibility (AXPress); real clicks are intercepted below and never reach the button.
+        let item = NSStatusItem.make(target: self, action: #selector(togglePanel))
         item.button?.image = MenuBarIcon.symbol("eyeglasses", description: "Optician")
-        // Action stays wired for accessibility (AXPress); real clicks are
-        // intercepted below and never reach the button.
-        item.button?.target = self
-        item.button?.action = #selector(togglePanel)
         // NSStatusBarButton's click tracking fights a persistent highlight: intercept and swallow clicks
         // so showPanel/closePanel own it. Cmd-clicks pass through. Under an expanded interface session
         // (macOS 27) the system owns the left click and light; a right click asks for one.
@@ -301,7 +268,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if #available(macOS 26.0, *) {
             OSDBannerService.shared.statusItem = item
             OSDBannerService.shared.setHighlight = { [weak self] lit in
-                guard let self else { return }
+                // A held key asks again at every repeat.
+                guard let self, self.bannerLightsStatusItem != lit else { return }
                 self.bannerLightsStatusItem = lit
                 self.refreshStatusItemLight()
             }
@@ -317,19 +285,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        updateStatusIcon(active: KeepAwakeService.shared.isActive, animated: false)
         // The cup (#266) already says Keep Awake is on, so the dot hides while it shows.
         keepAwakeCancellable = KeepAwakeService.shared.$isActive
             .combineLatest(SettingsService.shared.$showKeepAwakeInMenuBar)
             .combineLatest(CheckupMonitor.shared.$worse)
             .sink { [weak self] keepAwake, worse in
                 let awake = keepAwake.0 && !keepAwake.1
-                self?.updateStatusIcon(active: awake || !worse.isEmpty, animated: true, isWarning: !worse.isEmpty)
+                self?.updateStatusIcon(active: awake || !worse.isEmpty, isWarning: !worse.isEmpty)
             }
         keepAwakeItem = KeepAwakeStatusItem()
     }
 
-    private var isWarmed = false
     private var hasShownOnce = false
 
     private let canvas = PanelCanvas()
@@ -338,53 +304,40 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var blocksSignature = ""
 
     private func warmPanel() {
-        let p = panel ?? makePanel()
+        guard panel == nil else { return }
+        let p = makePanel()
         panel = p
-        guard !isWarmed else { return }
-        isWarmed = true
         // Static-window architecture (docs/panel-resize.md): the window never
         // resizes mid-animation; the shell inside it animates as pure layer
         // work, with the shadow as a CALayer twin resizing in the same commit.
-        let windowW = canvas.width + canvas.sideMargin * 2
+        let windowW = PanelCanvas.width + canvas.sideMargin * 2
         let root = PanelRootView(frame: NSRect(x: 0, y: 0, width: windowW, height: 480))
         let shadow = NSView(frame: .zero)
         let shadowLayer = CALayer()
         shadowLayer.masksToBounds = false
         shadowLayer.borderWidth = 2
-        shadowLayer.borderColor = NSColor.black.withAlphaComponent(0.29).cgColor
-        shadowLayer.cornerRadius = 17
         // Knockout mask: the glass backdrop never samples the shadow (docs/panel-resize.md, Shadow twin).
         let knockout = CAShapeLayer()
         knockout.fillRule = .evenOdd
         shadowLayer.mask = knockout
         shadow.layer = shadowLayer
         shadow.wantsLayer = true
-        // Set through the view API: AppKit syncs shadow to layer only on a display pass
-        // (docs/panel-resize.md,
-        // Shadow twin).
-        let menuShadow = NSShadow()
-        menuShadow.shadowColor = NSColor.black.withAlphaComponent(0.21)
-        menuShadow.shadowBlurRadius = 8.5
-        menuShadow.shadowOffset = NSSize(width: 0, height: -4)
-        shadow.shadow = menuShadow
         root.addSubview(shadow)
 
         // Blocks live inside a plain container: as contentView, NSHostingView's sizing fights manual resizes.
-        let shell = NSView(frame: NSRect(x: canvas.sideMargin, y: 0, width: canvas.width, height: 400))
+        let shell = NSView(frame: NSRect(x: canvas.sideMargin, y: 0, width: PanelCanvas.width, height: 400))
         // Clip the whole container to the panel shape: the glass view's
         // square bounds otherwise peek past the rounded corners (double edge).
         shell.wantsLayer = true
-        shell.layer?.cornerRadius = 16
+        shell.layer?.cornerRadius = PanelCanvas.cornerRadius
         shell.layer?.masksToBounds = true
         // Flights redraw the native rim's white line as this border; the black line is on the twin.
         shell.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
-        // macOS 26 Liquid Glass, the material Control Center panels use. Its
-        // materialize bloom plays only once, here during hidden warm-up; the
-        // panel never orders out afterwards.
+        // macOS 26 Liquid Glass, the material Control Center panels use.
         let backdrop: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: shell.bounds)
-            glass.cornerRadius = 16
+            glass.cornerRadius = PanelCanvas.cornerRadius
             backdrop = glass
         } else {
             // Pre-Tahoe: .popover matches native menus and Control Center on macOS 15.
@@ -392,14 +345,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             material.material = .popover
             material.state = .active
             material.wantsLayer = true
-            material.layer?.cornerRadius = 16
+            material.layer?.cornerRadius = PanelCanvas.cornerRadius
             material.layer?.masksToBounds = true
             backdrop = material
         }
         // Oversized canvas glued to the shell top: resizing the shell only moves the glass layer.
         let backdropHeight: CGFloat = 2200
         backdrop.frame = NSRect(x: 0, y: shell.bounds.height - backdropHeight,
-                                width: canvas.width, height: backdropHeight)
+                                width: PanelCanvas.width, height: backdropHeight)
         backdrop.autoresizingMask = [.minYMargin]
         shell.addSubview(backdrop)
         root.addSubview(shell)
@@ -425,14 +378,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func visibleDisplays() -> [DisplayInfo] {
         let active = displayManager.activePanelDisplayID
-        return displayManager.displays
-            .filter { !VirtualDisplayService.shared.isVirtualDisplay($0.displayID) }
-            .sorted {
-                if ($0.displayID == active) != ($1.displayID == active) { return $0.displayID == active }
-                if $0.isBuiltin != $1.isBuiltin { return $0.isBuiltin }
-                let a = CGDisplayBounds($0.displayID), b = CGDisplayBounds($1.displayID)
-                return a.minY != b.minY ? a.minY < b.minY : a.minX < b.minX
-            }
+        return displayManager.displays.physical.sorted {
+            if ($0.displayID == active) != ($1.displayID == active) { return $0.displayID == active }
+            if $0.isBuiltin != $1.isBuiltin { return $0.isBuiltin }
+            let a = CGDisplayBounds($0.displayID), b = CGDisplayBounds($1.displayID)
+            return a.minY != b.minY ? a.minY < b.minY : a.minX < b.minX
+        }
     }
 
     private func rebuildBlocksIfNeeded(force: Bool = false) {
@@ -446,29 +397,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let dm = displayManager
         let state = sectionState
         let settings = SettingsService.shared
-        func block<V: View>(_ id: String, isOpen: @escaping () -> Bool = { true },
-                            @ViewBuilder _ content: () -> V) -> PanelBlock {
-            PanelBlock(id: id, host: hostPanelBlock(id, content), isOpen: isOpen)
-        }
 
         var blocks: [PanelBlock] = []
         for display in vis {
             let id = display.displayID
             let uuid = display.displayUUID
-            let dhead = block("dhead-\(uuid)") {
+            blocks.append(panelBlock("dhead-\(uuid)", live: true) {  // display row chevron
                 DisplayHeaderBlock(display: display, state: state)
-            }
-            dhead.liveInFlight = true   // display row chevron
-            blocks.append(dhead)
+            })
             // Each dropdown is its own block: the canvas clips content rendered once at natural height
             // (the 120Hz fix; docs/panel-resize.md). Detail blocks paint their band on the clip layer.
             let modeC = DisplayModeController(display: display, displayManager: dm)
             let profC = DisplayProfileController(display: display)
             let detailOpen = { state.expandedDisplayIDs.contains(id) }
+            func opened(_ dropdown: KeyPath<PanelSectionState, Set<CGDirectDisplayID>>) -> () -> Bool {
+                { detailOpen() && state[keyPath: dropdown].contains(id) }
+            }
             func detail<V: View>(_ sub: String, isOpen: @escaping () -> Bool,
-                                 live: Bool = false,
+                                 live: Bool = false, eager: Bool = false,
                                  @ViewBuilder _ content: () -> V) -> PanelBlock {
-                detailBlock("\(sub)-\(uuid)", isOpen: isOpen, live: live, content)
+                detailBlock("\(sub)-\(uuid)", isOpen: isOpen, live: live, eager: eager, content)
             }
             blocks.append(detail("dgroup-picture", isOpen: detailOpen) {
                 GroupHeaderBlock(title: "Picture")
@@ -476,26 +424,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dres-head", isOpen: detailOpen, live: true) {
                 ResolutionHeadBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dres-body", isOpen: {
-                detailOpen() && state.resolutionOpenIDs.contains(id)
-            }) {
+            let resolutionOpen = opened(\.resolutionOpenIDs)
+            blocks.append(detail("dres-body", isOpen: resolutionOpen) {
                 ResolutionSliderBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dres-all", isOpen: {
-                detailOpen() && state.resolutionOpenIDs.contains(id)
-                    && state.allResolutionsOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dres-all", isOpen: { resolutionOpen() && state.allResolutionsOpenIDs.contains(id) }) {
                 ResolutionFullListBlock(controller: modeC)
             })
             blocks.append(detail("dref-head", isOpen: detailOpen, live: true) {
                 RefreshHeadBlock(controller: modeC, state: state)
             })
-            blocks.append(detail("dref-body", isOpen: {
-                detailOpen() && state.refreshOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dref-body", isOpen: opened(\.refreshOpenIDs)) {
                 RefreshListBlock(controller: modeC)
             })
-            blocks += rotationBlocks(display, detailOpen: detailOpen)
+            blocks += rotationBlocks(display, headOpen: detailOpen, listOpen: opened(\.rotationOpenIDs))
             blocks.append(detail("dmode-tail", isOpen: detailOpen) {
                 ModeTailBlock(controller: modeC)
             })
@@ -505,110 +447,95 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             blocks.append(detail("dprof-head", isOpen: detailOpen, live: true) {
                 ProfileHeadBlock(controller: profC, state: state)
             })
-            blocks.append(detail("dprof-body", isOpen: {
-                detailOpen() && state.profileOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dprof-body", isOpen: opened(\.profileOpenIDs)) {
                 ProfileBodyBlock(controller: profC)
             })
             blocks.append(detail("dimg-head", isOpen: detailOpen, live: true) {
                 ImageHeadBlock(display: display, state: state)
             })
-            blocks.append(detail("dimg-body", isOpen: {
-                detailOpen() && state.imageOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dimg-body", isOpen: opened(\.imageOpenIDs)) {
                 ImageBodyBlock(display: display, state: state)
             })
             blocks.append(detail("dmid", isOpen: detailOpen) {
                 DetailMiddleBlock(display: display)
             })
-            blocks.append(detailBlock("dinput-head-\(uuid)", isOpen: detailOpen, live: true, eager: true) {
+            blocks.append(detail("dinput-head", isOpen: detailOpen, live: true, eager: true) {
                 InputHeadBlock(display: display, state: state)
             })
-            blocks.append(detail("dinput-body", isOpen: {
-                detailOpen() && state.inputOpenIDs.contains(id)
-            }) {
+            blocks.append(detail("dinput-body", isOpen: opened(\.inputOpenIDs)) {
                 InputBodyBlock(display: display, state: state)
             })
             blocks.append(detail("dtail", isOpen: detailOpen) {
                 DetailTailBlock(display: display)
             })
         }
-        blocks.append(block("reconnect") { ReconnectDisplaysSection() })
+        blocks.append(panelBlock("reconnect") { ReconnectDisplaysSection() })
         let visCount = vis.count
         let combinedShown = { settings.showCombinedBrightness && visCount > 1 }
-        blocks.append(block("combinedHeader", isOpen: { combinedShown() || CombinedVolumeBlock.isShown(vis) }) { CombinedHeaderBlock() })
-        blocks.append(block("combined", isOpen: combinedShown) { CombinedBrightnessView(displays: vis) })
-        blocks.append(block("combinedVolume", isOpen: { CombinedVolumeBlock.isShown(vis) }) { CombinedVolumeBlock(displays: vis) })
+        blocks.append(panelBlock("combinedHeader", isOpen: { combinedShown() || CombinedVolumeBlock.isShown(vis) }) {
+            CombinedHeaderBlock()
+        })
+        blocks.append(panelBlock("combined", isOpen: combinedShown) { CombinedBrightnessView(displays: vis) })
+        blocks.append(panelBlock("combinedVolume", isOpen: { CombinedVolumeBlock.isShown(vis) }) { CombinedVolumeBlock(displays: vis) })
         if CoreBrightnessService.shared.darkModeAvailable
             || CoreBrightnessService.shared.nightShiftAvailable
             || CoreBrightnessService.shared.trueToneAvailable {
-            blocks.append(block("effects") { ScreenEffectsView() })
+            blocks.append(panelBlock("effects") { ScreenEffectsView() })
         }
-        blocks.append(block("checkup", isOpen: { [weak dm] in !DisplayCheckupService.displays(in: dm?.displays ?? []).isEmpty }) {
+        blocks.append(panelBlock("checkup", isOpen: { [weak dm] in !DisplayCheckupService.displays(in: dm?.displays ?? []).isEmpty }) {
             CheckupRow { [weak self] in self?.openAdvancedSettings(tab: AdvancedSettingsWindowController.checkupTab) }
         })
-        blocks.append(block("presets") {
+        blocks.append(panelBlock("presets") {
             VStack(alignment: .leading, spacing: 0) {
-                SectionDivider()
-                SectionHeader(title: "Presets")
+                GroupHeaderBlock(title: "Presets", divider: true)
                 PresetListView()
             }
         })
-        let toolshead = block("toolshead") {
+        blocks.append(panelBlock("toolshead", live: true) {
             VStack(alignment: .leading, spacing: 0) {
                 SectionDivider()
                 ExpandableRowStateful(icon: "wrench.and.screwdriver.fill", iconActive: false,
                                       label: "Tools", state: state, key: \.showTools)
             }
-        }
-        toolshead.liveInFlight = true
-        blocks.append(toolshead)
+        })
         blocks += keepAwakeBlocks()
-        let toolsA = block("toolsA", isOpen: { state.showTools }) {
+        blocks.append(panelBlock("toolsA", isOpen: { state.showTools }, live: true) {  // Virtual Displays chevron
             VStack(alignment: .leading, spacing: 0) {
                 EdgeCrossingRow()
                 ExpandableRowStateful(icon: "display.2", iconActive: false,
                                       label: "Virtual Displays", state: state, key: \.showVirtualDisplays)
             }
             .padding(.leading, 8)
-        }
-        toolsA.liveInFlight = true   // Virtual Displays chevron
-        blocks.append(toolsA)
-        blocks.append(block("vdrows", isOpen: { state.showTools && state.showVirtualDisplays }) {
+        })
+        blocks.append(panelBlock("vdrows", isOpen: { state.showTools && state.showVirtualDisplays }) {
             VirtualDisplayView(openManager: { [weak self] in
-                self?.closePanel()
-                self?.advancedSettings.show(tab: AdvancedSettingsWindowController.virtualDisplaysTab)
+                self?.openAdvancedSettings(tab: AdvancedSettingsWindowController.virtualDisplaysTab)
             })
                 .padding(.leading, 16)
         })
-        let toolsB = block("toolsB", isOpen: { [weak dm] in
+        blocks.append(panelBlock("toolsB", isOpen: { [weak dm] in
             state.showTools && (dm?.displays.count ?? 0) > 1
-        }) {
+        }, live: true) {
             ExpandableRowStateful(icon: "rectangle.3.offgrid", iconActive: false,
                                   label: "Arrange Displays", state: state, key: \.showArrangement)
                 .padding(.leading, 8)
-        }
-        toolsB.liveInFlight = true
-        blocks.append(toolsB)
-        blocks.append(block("arrangerows", isOpen: { [weak dm] in
+        })
+        blocks.append(panelBlock("arrangerows", isOpen: { [weak dm] in
             state.showTools && state.showArrangement && (dm?.displays.count ?? 0) > 1
         }) {
             ArrangementView()
                 .padding(.leading, 8)
         })
-        let settingshead = block("settingshead") {
+        blocks.append(panelBlock("settingshead", live: true) {
             ExpandableRowStateful(icon: "gearshape.fill", iconActive: false,
                                   label: "Settings", state: state, key: \.showSettings)
-        }
-        settingshead.liveInFlight = true
-        blocks.append(settingshead)
-        blocks.append(block("settingsrows", isOpen: { state.showSettings }) {
+        })
+        blocks.append(panelBlock("settingsrows", isOpen: { state.showSettings }) {
             SettingsView(openAdvancedSettings: { [weak self] in self?.openAdvancedSettings() })
             .padding(.leading, 8)
         })
 
-        let footer = block("footer") { PanelFooterBlock() }
-        canvas.setBlocks(blocks, footer: footer)
+        canvas.setBlocks(blocks, footer: panelBlock("footer") { PanelFooterBlock() })
         canvas.snapToTargets()
     }
 
@@ -620,8 +547,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .store(in: &canvasCancellables)
         // Light/dark switch while open: re-tint rim and shadow (the hop lets effectiveAppearance settle).
         DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil, queue: .main
+            forName: .systemThemeChanged, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.canvas.refreshAppearance() }
         }
@@ -648,9 +574,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] uuid in
                 // A smooth-scaling reconnect rebuilt this row collapsed: re-expand its detail and Resolution.
-                guard let self,
-                      let d = self.displayManager.displays.first(where: { $0.displayUUID == uuid })
-                else { return }
+                guard let self, let d = self.displayManager.displays.withUUID(uuid) else { return }
                 self.sectionState.expandedDisplayIDs.insert(d.displayID)
                 self.sectionState.resolutionOpenIDs.insert(d.displayID)
                 DispatchQueue.main.async { self.displayManager.pendingResolutionExpandUUID = nil }
@@ -664,7 +588,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// True while the pointer is over Crisp's status item: the click interceptor owns those presses.
     private var isPointerOverStatusItem: Bool {
-        StatusItemHighlight.isPointerOver(statusItem?.button, at: PressTap.location)
+        statusItem?.button?.window?.frame.contains(PressTap.location) == true
     }
 
     /// Lights the menu bar item while the panel or banner is up; in an expanded interface
@@ -695,17 +619,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             topY = screen.visibleFrame.maxY - 1
         }
         // After a reconnect storm prefer the display the panel opened on, or the screen of a press on the
-        // item. The menu bar mirrors across displays: mirror the item's offset from the right edge.
+        // item.
         let target = preferOrigin
             ? NSScreen.screens.first { CGHelpers.uuidString(for: $0.displayID) == panelOriginDisplayUUID }
             : Self.pressedScreen
         if let origin = target, let bs = btnScreen, origin != bs {
             screen = origin
-            anchorMidX = origin.frame.maxX - (bs.frame.maxX - btnFrame.midX)
+            anchorMidX = StatusItemMirror.frame(of: btnFrame, on: bs.frame, mirroredTo: origin.frame).midX
             topY = origin.visibleFrame.maxY - 1
         }
         displayManager.activePanelDisplayID = screen?.displayID
-        let width = canvas.width
+        let width = PanelCanvas.width
         var x = anchorMidX - width / 2
         if let vis = screen?.visibleFrame {
             x = min(max(x, vis.minX + 8), vis.maxX - width - 8)
@@ -734,20 +658,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildBlocksIfNeeded()
         panelOriginDisplayUUID = displayManager.activePanelDisplayID.flatMap { CGHelpers.uuidString(for: $0) }
 
-        // Re-applies appearance-tied rim/shadow before becoming visible: colors
-        // are otherwise only refreshed on a flight, so first open or a mode
-        // switch would show the wrong rim until an expansion fixed it.
         canvas.refreshAppearance()
 
         p.ignoresMouseEvents = false
         // First open only: a brief fade hides one-time costs (Liquid Glass bloom, first rasterization).
         let appearDuration: TimeInterval = hasShownOnce ? 0 : 0.12
         hasShownOnce = true
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = appearDuration
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            p.animator().alphaValue = 1
-        }
+        NSAnimationContext.animate(appearDuration, CAMediaTimingFunction(name: .easeOut)) { p.animator().alphaValue = 1 }
         p.orderFrontRegardless()
         repairPanelSpaceIfStuck()
         p.takeKey()
@@ -764,7 +681,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Re-probes DDC volume for externals that haven't answered, or didn't at their last read: the
         // connect-time probe can land in the post-link-training garbage window.
-        for display in visibleDisplays() where !display.isBuiltin && VolumeService.shared.needsRead(display) {
+        for display in displayManager.displays.physical where !display.isBuiltin && VolumeService.shared.needsRead(display) {
             VolumeService.shared.refreshVolume(for: display)
         }
 
@@ -784,18 +701,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.panel != nil else { return }
-                    // Not for our admin auth dialog, an in-panel alert or a tracking menu: an outside
-                    // click there
-                    // cancels the menu, not the panel. Excludes the shadow margins.
+                    // Not for our admin auth dialog or a tracking menu: an outside click there cancels the
+                    // menu, not the panel. Excludes the shadow margins.
                     let visible = self.canvas.visibleScreenFrame()
-                    if PanelOpenGuard.isMenuTracking {
-                        if !visible.contains(PressTap.location) {
-                            self.trackingMenu?.cancelTracking()
-                        }
+                    if let menu = self.trackingMenu {
+                        if !visible.contains(PressTap.location) { menu.cancelTracking() }
                         return
                     }
-                    if PanelOpenGuard.suppressAutoDismiss
-                        || PanelOpenGuard.isConfirmationActive { return }
+                    if PanelOpenGuard.suppressAutoDismiss { return }
                     // Global monitors fire only for other apps' clicks, but the crossfade's snapshot overlay
                     // intercepts every click: close only when the cursor is outside the panel and item.
                     if visible.contains(PressTap.location) { return }
@@ -819,21 +732,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         canvas.parkSpring()
         externalStatePollTask?.cancel()
         externalStatePollTask = nil
-        // Hide with a quick fade, like native menus; never order out (see
-        // isPanelShown comment). Click-through is immediate.
+        // A quick fade, like native menus. Click-through is immediate.
         p.ignoresMouseEvents = true
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = fade ? 0.18 : 0
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        NSAnimationContext.animate(fade ? 0.18 : 0, CAMediaTimingFunction(name: .easeOut)) {
             p.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
+        } completion: { [weak self] in
             // Hidden now: collapse tool/nav sections for a fresh next open, unless it reopened during
             // the fade.
             MainActor.assumeIsolated {
                 guard let self, !self.isPanelShown else { return }
                 NotificationCenter.default.post(name: .crispPanelDidClose, object: nil)
             }
-        })
+        }
         if let monitor = clickMonitor {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil
@@ -846,40 +756,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 // MARK: - Panel window
 
 extension AppDelegate {
-    private func detailBlock<V: View>(_ id: String, isOpen: @escaping () -> Bool, live: Bool,
-                                      eager: Bool = false,
-                                      @ViewBuilder _ content: () -> V) -> PanelBlock {
-        let b = PanelBlock(id: id, host: hostPanelBlock(id, eager: eager) { content().padding(.leading, 4) },
-                           isOpen: isOpen)
-        b.banded = true
+    /// `live` and `eager`: PanelBlock.liveInFlight and hostPanelBlock.
+    private func panelBlock<V: View>(_ id: String, isOpen: @escaping () -> Bool = { true },
+                                     live: Bool = false, eager: Bool = false,
+                                     @ViewBuilder _ content: () -> V) -> PanelBlock {
+        let b = PanelBlock(id: id, host: hostPanelBlock(id, eager: eager, content), isOpen: isOpen)
         b.liveInFlight = live
         return b
     }
 
-    /// Keep Awake row and time limits (#274). Built here: rebuildBlocksIfNeeded is at its length cap.
+    private func detailBlock<V: View>(_ id: String, isOpen: @escaping () -> Bool, live: Bool = false,
+                                      eager: Bool = false,
+                                      @ViewBuilder _ content: () -> V) -> PanelBlock {
+        let b = panelBlock(id, isOpen: isOpen, live: live, eager: eager) { content().padding(.leading, 4) }
+        b.banded = true
+        return b
+    }
+
+    /// Keep Awake row and time limits (#274).
     private func keepAwakeBlocks() -> [PanelBlock] {
         guard !KeepAwakeService.isDisabledByPolicy else { return [] }
         let state = sectionState
-        let row = PanelBlock(id: "keepawake", host: hostPanelBlock("keepawake") {
-            KeepAwakeRow(state: state).padding(.leading, 8)
-        }, isOpen: { state.showTools })
-        row.liveInFlight = true   // chevron
-        let list = PanelBlock(id: "keepawake-times", host: hostPanelBlock("keepawake-times") {
-            KeepAwakeTimesBlock(state: state).padding(.leading, 8)
-        }, isOpen: { state.showTools && state.showKeepAwakeTimes })
-        return [row, list]
+        return [
+            panelBlock("keepawake", isOpen: { state.showTools }, live: true) {  // chevron
+                KeepAwakeRow(state: state).padding(.leading, 8)
+            },
+            panelBlock("keepawake-times", isOpen: { state.showTools && state.showKeepAwakeTimes }) {
+                KeepAwakeTimesBlock(state: state).padding(.leading, 8)
+            }
+        ]
     }
 
-    /// Rotation row head and list (#258). Built here: rebuildBlocksIfNeeded is at its length cap.
-    private func rotationBlocks(_ display: DisplayInfo, detailOpen: @escaping () -> Bool) -> [PanelBlock] {
-        let id = display.displayID, uuid = display.displayUUID, state = sectionState
+    /// Rotation row head and list (#258).
+    private func rotationBlocks(_ display: DisplayInfo, headOpen: @escaping () -> Bool,
+                                listOpen: @escaping () -> Bool) -> [PanelBlock] {
+        let uuid = display.displayUUID, state = sectionState
         let controller = RotationController(display: display, displayManager: displayManager)
-        let listOpen = { detailOpen() && state.rotationOpenIDs.contains(id) }
         return [
-            detailBlock("drot-head-\(uuid)", isOpen: detailOpen, live: true) {
+            detailBlock("drot-head-\(uuid)", isOpen: headOpen, live: true) {
                 RotationHeadBlock(controller: controller, state: state)
             },
-            detailBlock("drot-body-\(uuid)", isOpen: listOpen, live: false) {
+            detailBlock("drot-body-\(uuid)", isOpen: listOpen) {
                 RotationListBlock(controller: controller)
             }
         ]
@@ -887,7 +804,7 @@ extension AppDelegate {
 
     /// Content waits in `pending` until first open, unless `eager` (its view works while closed).
     private func hostPanelBlock<V: View>(_ id: String, eager: Bool = false,
-                                         @ViewBuilder _ content: () -> V) -> NSView {
+                                         @ViewBuilder _ content: () -> V) -> CountedHostingView {
         let root = AnyView(
             BlockHost(onHeight: { [weak self] h in self?.canvas.contentChanged(id, height: h) }) {
                 content()
@@ -918,12 +835,9 @@ extension AppDelegate {
         p.level = .popUpMenu
         p.hidesOnDeactivate = false
         p.isMovable = false
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        // Shadow is a CALayer twin (docs/panel-resize.md, Shadow twin).
-        p.hasShadow = false
+        // The shadow is a CALayer twin (docs/panel-resize.md, Shadow twin).
+        p.makeSeeThrough()
         p.animationBehavior = .none
-        p.isReleasedWhenClosed = false
         // Must join a full-screen app's Space, or the panel lands invisibly on the desktop Space.
         // Stationary, not transient: Show Desktop swept the closed panel aside (#186).
         p.collectionBehavior = [.stationary, .ignoresCycle, .canJoinAllSpaces, .fullScreenAuxiliary]
@@ -987,9 +901,8 @@ extension AppDelegate {
 extension AppDelegate {
     func windowDidResignKey(_ notification: Notification) {
         if (notification.object as? MenuPanel) === panel {
-            // Not while our admin auth dialog, a tracking menu or an in-panel alert is up: they take key.
-            if PanelOpenGuard.suppressAutoDismiss || PanelOpenGuard.isMenuTracking
-                || PanelOpenGuard.isConfirmationActive { return }
+            // Not while our admin auth dialog or a tracking menu is up: they take key.
+            if PanelOpenGuard.suppressAutoDismiss || trackingMenu != nil { return }
             // A soft-reconnect just settled: focus steals are noise (real click-aways use the click monitor).
             if Date() < PanelOpenGuard.resignKeyGraceUntil { return }
             // Press on Crisp's own item: its interceptor owns the toggle; closing here would reopen it.
@@ -1172,25 +1085,18 @@ extension AppDelegate: @MainActor NSStatusItemExpandedInterfaceDelegate {
 
 extension AppDelegate {
     /// `isWarning`: the Checkup has news, which outranks Keep Awake.
-    private func updateStatusIcon(active: Bool, animated: Bool, isWarning: Bool = false) {
+    private func updateStatusIcon(active: Bool, isWarning: Bool) {
         guard let button = statusItem?.button else { return }
         let badge = keepAwakeBadge ?? makeKeepAwakeBadge(on: button)
         keepAwakeBadge = badge
         badge.layer?.backgroundColor = (isWarning ? NSColor.systemRed : .systemOrange).cgColor
-        let target: CGFloat = active ? 1 : 0
-        guard animated else { badge.alphaValue = target; return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            badge.animator().alphaValue = target
-        }
+        NSAnimationContext.animate(0.25, CAMediaTimingFunction(name: .easeInEaseOut)) { badge.animator().alphaValue = active ? 1 : 0 }
     }
 
     private func makeKeepAwakeBadge(on button: NSStatusBarButton) -> NSView {
         let d: CGFloat = 6
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         dot.layer?.cornerRadius = d / 2
         dot.alphaValue = 0
         dot.translatesAutoresizingMaskIntoConstraints = false

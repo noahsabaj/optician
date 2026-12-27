@@ -1,5 +1,17 @@
 import AppKit
 
+extension NSStatusItem {
+    /// macOS 27 sizes a menu bar item around its image, and a square item is 11 pt narrower than a native
+    /// one, which a fixed length can't follow.
+    @MainActor
+    static func make(target: AnyObject, action: Selector) -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: SystemLook.isMacOS27OrLater ? variableLength : squareLength)
+        item.button?.target = target
+        item.button?.action = action
+        return item
+    }
+}
+
 enum MenuBarIcon {
     /// A template SF Symbol centred on a canvas of even whole points, with a 2x bitmap and a 1x
     /// scaled down from it. The menu bar centres the canvas on a whole point; the 2x bitmap puts

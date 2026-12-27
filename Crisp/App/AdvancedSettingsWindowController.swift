@@ -14,6 +14,7 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
     private let displayManager: DisplayManager
     private var displaysWatch: AnyCancellable?
     private var heights: [String: CGFloat] = [:]
+    private var tabs: AdvancedSettingsTabs? { window?.contentViewController as? AdvancedSettingsTabs }
 
     init(displayManager: DisplayManager) {
         self.displayManager = displayManager
@@ -25,10 +26,7 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
 
     func show(tab: String? = nil) {
         if window == nil { window = makeWindow() }
-        if let tab, let tabs = window?.contentViewController as? NSTabViewController {
-            let index = tabs.tabView.indexOfTabViewItem(withIdentifier: tab)
-            if index != NSNotFound { tabs.selectedTabViewItemIndex = index }
-        }
+        if let tab { tabs?.select(tab) }
         // A Dock icon and Cmd-Tab entry while open (Didrik, 2026-11-18): an accessory app's window
         // behind other apps could not be found again.
         NSApp.setActivationPolicy(.regular)
@@ -59,17 +57,14 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
         displaysWatch = displayManager.$displays.sink { [weak tabs] displays in
             MainActor.assumeIsolated {
                 guard let tabs else { return }
-                let show = !advancedSettingsDisplays(displays).isEmpty
+                let show = !displays.physical.isEmpty
                 let shown = tabs.tabViewItems.contains(displaysTab)
                 if show, !shown { tabs.insertTabViewItem(displaysTab, at: min(3, tabs.tabViewItems.count)) }  // after Keyboard
                 if !show, shown { tabs.removeTabViewItem(displaysTab) }
             }
         }
 
-        if let savedTab {
-            let index = tabs.tabView.indexOfTabViewItem(withIdentifier: savedTab)
-            if index != NSNotFound { tabs.selectedTabViewItemIndex = index }
-        }
+        if let savedTab { tabs.select(savedTab) }
 
         let window = AdvancedSettingsWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
@@ -111,8 +106,7 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
     /// Sizes the selected tab to its full height, or the room above the bottom of the screen,
     /// where it scrolls. The window keeps its top edge (AdvancedSettingsWindow).
     private func fit() {
-        guard let window, let tabs = window.contentViewController as? NSTabViewController,
-              tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex) else { return }
+        guard let window, let tabs, tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex) else { return }
         let item = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
         guard let tab = item.identifier as? String, let full = heights[tab], full > 0 else { return }
         var height = full
@@ -150,6 +144,11 @@ final class AdvancedSettingsWindowController: NSWindowController, NSWindowDelega
 private final class AdvancedSettingsTabs: NSTabViewController {
     static let lastTabKey = "crisp.advancedSettingsLastTab"
     var onSelect: (() -> Void)?
+
+    func select(_ id: String) {
+        let index = tabView.indexOfTabViewItem(withIdentifier: id)
+        if index != NSNotFound { selectedTabViewItemIndex = index }
+    }
 
     override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         super.tabView(tabView, didSelect: tabViewItem)

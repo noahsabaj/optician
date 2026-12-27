@@ -18,7 +18,6 @@ final class OSDBannerModel: ObservableObject {
     @Published var bounce = 0
     /// Takes a level the pointer set on the track (0...1), set by OSDBannerService.
     var slide: ((Double) -> Void)?
-    var dismiss: (() -> Void)?
 }
 
 /// The banner OSDBannerService draws on macOS 26, styled like the system brightness/volume capsule; sizes
@@ -75,22 +74,11 @@ struct OSDBannerView: View {
 
     private var track: some View {
         // Two states, as the HUD has: a plain line at rest, or with the pointer on the capsule the panel
-        // rows' control (growing knob, glass). Not that control at rest: AppKit draws it live only in a key
-        // window, and the panel can't hold key outside a hover.
-        // Measured: see docs/osd-notes.md (Track (inactive vs. key window)).
+        // rows' control (growing knob, glass). Not that control at rest: it is drawn live only during a
+        // hover (OSDBannerPanel.setHovering).
         Group {
             if model.hovering {
-                Slider(value: Binding(get: { model.level },
-                                      set: { level in
-                                          model.level = level
-                                          model.slide?(level)
-                                      }),
-                       in: 0...1)
-                    .controlSize(.small)
-                    .tint(.white)
-                    // Draws the live slider on macOS 27, where the panel is not made key; 26 ignores it and
-                    // needs the key window.
-                    .environment(\.controlActiveState, .key)
+                OSDSlider(model: model)
             } else {
                 restingTrack
             }
@@ -158,6 +146,43 @@ struct OSDBannerView: View {
     }
 }
 
+/// The level's control while the pointer is on the capsule.
+@available(macOS 26.0, *)
+struct OSDSlider: View {
+    @ObservedObject var model: OSDBannerModel
+
+    var body: some View {
+        Slider(value: Binding(get: { model.level },
+                              set: { level in
+                                  // A drag to an end bounces the 27.2 glyph, as a key press does.
+                                  let kind = model.image.segmentedKind
+                                  if OSDSegmentedLevel.bounces(wasUp: true, from: kind, model.level, to: kind, level) {
+                                      model.bounce += 1
+                                  }
+                                  model.level = level
+                                  model.slide?(level)
+                              }),
+               in: 0...1)
+            .controlSize(.small)
+            .tint(.white)
+            // Live on macOS 27, where the panel is not made key; 26 ignores it and needs the key window.
+            .environment(\.controlActiveState, .key)
+    }
+}
+
+@available(macOS 26.0, *)
+extension View {
+    /// Laid out at the capsule's final size and scaled with it, as the system's content shrinks on exit; laid
+    /// out at each size, the fixed bar slides into the right end.
+    func scaledWithCapsule() -> some View {
+        GeometryReader { geometry in
+            frame(width: OSDBannerView.size.width, height: OSDBannerView.size.height)
+                .scaleEffect(geometry.size.width / OSDBannerView.size.width)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+    }
+}
+
 /// A banner that says what changed instead of a level: display glyph, bold state, a line under it (HiDPI
 /// shortcut, #369). The glyph sits where the level banner's does on macOS 27.2.
 @available(macOS 26.0, *)
@@ -166,17 +191,6 @@ struct OSDTextBannerView: View {
     let detail: String
 
     var body: some View {
-        // Laid out at the capsule's final size and scaled with it, so the text shrinks with the capsule on
-        // exit.
-        GeometryReader { geometry in
-            row
-                .frame(width: OSDBannerView.size.width, height: OSDBannerView.size.height)
-                .scaleEffect(geometry.size.width / OSDBannerView.size.width)
-                .frame(width: geometry.size.width, height: geometry.size.height)
-        }
-    }
-
-    private var row: some View {
         HStack(spacing: 12) {
             Image(systemName: "display")
                 .font(.system(size: 22, weight: .medium))
@@ -191,7 +205,8 @@ struct OSDTextBannerView: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
-        .padding(.leading, 16.25)
+        .padding(.leading, OSDSegmentedBannerView.glyphLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .scaledWithCapsule()
     }
 }

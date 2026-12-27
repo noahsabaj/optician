@@ -168,7 +168,7 @@ final class BlockClip: FlippedView {
 final class PanelBlock {
     let id: String
     let clip: FlippedView
-    let host: NSView
+    let host: CountedHostingView
     var contentHeight: CGFloat = 0
     let isOpen: () -> Bool
     var current: CGFloat = 0
@@ -180,7 +180,7 @@ final class PanelBlock {
     var liveInFlight = false
     var target: CGFloat { isOpen() ? contentHeight : 0 }
 
-    init(id: String, host: NSView, isOpen: @escaping () -> Bool) {
+    init(id: String, host: CountedHostingView, isOpen: @escaping () -> Bool) {
         self.id = id
         self.host = host
         self.isOpen = isOpen
@@ -193,7 +193,8 @@ final class PanelBlock {
 final class PanelCanvas {
     nonisolated static let log = Logger("panelcanvas")
 
-    let width: CGFloat = 308
+    static let width: CGFloat = 308
+    static let cornerRadius: CGFloat = 16
     let sideMargin: CGFloat = 40
     let bottomMargin: CGFloat = 48
     /// Room above the shell for the twin's rim stroke: flush to the window top, the top rim line
@@ -208,6 +209,7 @@ final class PanelCanvas {
 
     private(set) var blocks: [PanelBlock] = []
     private var footer: PanelBlock?
+    private var allBlocks: [PanelBlock] { blocks + [footer].compactMap { $0 } }
     let viewport = PanelViewport(frame: .zero)
     let doc = FlippedView(frame: .zero)
     private let spring = FrameSpring()
@@ -255,6 +257,7 @@ final class PanelCanvas {
         viewport.addSubview(doc)
         shell.addSubview(viewport)
         if SystemLook.isMacOS27OrLater {
+            bottomEdge.frame = CGRect(x: 0, y: 0, width: Self.width, height: Self.bottomEdgeWidth)
             bottomEdge.backgroundColor = Self.bottomEdgeColor.cgColor
             bottomEdge.zPosition = 1
             shell.layer?.addSublayer(bottomEdge)
@@ -286,22 +289,24 @@ final class PanelCanvas {
             // mappings deferred during the flight.
             self.endFlightMuting()
             self.windowTight()
-            self.useRestShadow()
         }
+        useFlightShadow()
     }
 
     func setBlocks(_ newBlocks: [PanelBlock], footer newFooter: PanelBlock) {
-        for b in blocks { b.clip.removeFromSuperview() }
-        footer?.clip.removeFromSuperview()
+        for b in allBlocks { b.clip.removeFromSuperview() }
         blocks = newBlocks
         footer = newFooter
         for b in blocks { doc.addSubview(b.clip) }
         if let shell = viewport.superview { shell.addSubview(newFooter.clip) }
         tintBands()
-        for b in blocks + [newFooter] where b.isOpen() { _ = (b.host as? CountedHostingView)?.buildIfNeeded() }
-        measureAll()
-        for b in blocks { b.current = b.target }
-        footer?.current = footer?.target ?? 0
+        for b in allBlocks where b.isOpen() { _ = b.host.buildIfNeeded() }
+        for b in allBlocks { measure(b) }
+        settleBlocks()
+    }
+
+    private func settleBlocks() {
+        for b in allBlocks { b.current = b.target }
     }
 
     /// Reorders the existing display sections (an open on another screen puts that display first).
@@ -313,33 +318,33 @@ final class PanelCanvas {
         let sections = Dictionary(grouping: blocks.filter { owner($0) != nil }, by: { owner($0) ?? "" })
         guard sections.count == uuids.count else { return false }
         blocks = uuids.flatMap { sections[$0] ?? [] } + blocks.filter { owner($0) == nil }
-        for header in uuids.compactMap({ sections[$0]?.first }) {
-            header.host.layoutSubtreeIfNeeded()
-            header.contentHeight = header.host.fittingSize.height
-        }
+        for header in uuids.compactMap({ sections[$0]?.first }) { measure(header) }
         snapToTargets()
         return true
     }
 
     /// fittingSize right after init is nondeterministic; force layout first (docs/panel-resize.md,
     /// failure map #5).
-    func measureAll() {
-        for b in blocks + [footer].compactMap({ $0 }) {
-            b.host.layoutSubtreeIfNeeded()
-            b.contentHeight = b.host.fittingSize.height
-        }
+    private func measure(_ b: PanelBlock) {
+        b.host.layoutSubtreeIfNeeded()
+        b.contentHeight = b.host.fittingSize.height
+    }
+
+    /// hostSlack keeps this canvas taller than the content so BlockHost's top-glue pins it to the top; the
+    /// clip reveals only `current`.
+    private func hostFrame(of b: PanelBlock) -> NSRect {
+        NSRect(x: 0, y: 0, width: Self.width, height: (b.contentHeight + hostSlack).rounded(.up))
     }
 
     /// Builds the blocks opened since the last pass and measures them. A block drawn the first time
     /// paints a frame late (failure map #6): give it one display pass at full size, clip still at 0.
     private func buildOpenedBlocks() {
         for b in blocks where b.isOpen() {
-            guard let host = b.host as? CountedHostingView, host.buildIfNeeded() else { continue }
-            host.layoutSubtreeIfNeeded()
-            b.contentHeight = host.fittingSize.height
-            host.frame = NSRect(x: 0, y: 0, width: width, height: (b.contentHeight + hostSlack).rounded(.up))
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
+            guard b.host.buildIfNeeded() else { continue }
+            measure(b)
+            b.host.frame = hostFrame(of: b)
+            b.host.layoutSubtreeIfNeeded()
+            b.host.displayIfNeeded()
         }
     }
 
@@ -358,9 +363,9 @@ final class PanelCanvas {
         b.contentHeight = height
         // A height report is a nested curtain animating inside the block: it needs live layout, so lift
         // its mute.
-        if let host = b.host as? CountedHostingView, host.muteLayout {
-            host.muteLayout = false
-            host.needsLayout = true
+        if b.host.muteLayout {
+            b.host.muteLayout = false
+            b.host.needsLayout = true
         }
         requestApply()
     }
@@ -380,24 +385,22 @@ final class PanelCanvas {
         buildOpenedBlocks()
         spring.cancel()
         pendingScalar = nil
-        for b in blocks { b.current = b.target }
-        if let f = footer { f.current = f.target }
+        settleBlocks()
         layoutNow()
         endFlightMuting()
         windowTight()
-        useRestShadow()
     }
 
     private func animateToTargets() {
         buildOpenedBlocks()
         let fromSum = blocks.reduce(0) { $0 + $1.current }
         let targetSum = blocks.reduce(0) { $0 + $1.target }
-        if let f = footer { f.current = f.target }
         guard abs(targetSum - fromSum) > 0.5 else {
-            for b in blocks { b.current = b.target }
+            settleBlocks()
             layoutNow()
             return
         }
+        if let f = footer { f.current = f.target }
         animFrom = blocks.map { $0.current }
         animTarget = blocks.map { $0.target }
         animFromSum = fromSum
@@ -416,19 +419,16 @@ final class PanelCanvas {
             let a: CGFloat = fadeInIdx.contains(i) ? 0 : 1
             if blocks[i].host.alphaValue != a { blocks[i].host.alphaValue = a }
         }
-        // Grows the window once per toggle, at rest, so its WindowServer cost can't cause a jump;
-        // shadow swaps first so the grow's setFrame is shadowless.
-        useFlightShadow()
+        // Grows the window once per toggle, at rest, so its WindowServer cost can't cause a jump.
         windowForFlight()
         flightTicks = 0
         flightHostLayouts0 = CountedHostingView.layoutCount
         // Mutes static blocks' SwiftUI layout during the flight (walking every host per clip resize
         // is too costly at 60-165Hz); the animating block stays live. Unmuted by endFlightMuting.
         for (i, b) in blocks.enumerated() {
-            (b.host as? CountedHostingView)?.muteLayout =
-                (animFrom[i] == animTarget[i]) && !b.liveInFlight
+            b.host.muteLayout = (animFrom[i] == animTarget[i]) && !b.liveInFlight
         }
-        (footer?.host as? CountedHostingView)?.muteLayout = true
+        footer?.host.muteLayout = true
         PanelCanvas.log.log("animate from=\(fromSum, format: .fixed(precision: 1)) to=\(targetSum, format: .fixed(precision: 1)) v0=\(self.spring.velocity, format: .fixed(precision: 1))")
         spring.animate(from: fromSum, to: targetSum)
     }
@@ -439,13 +439,9 @@ final class PanelCanvas {
         for b in blocks where b.host.alphaValue != 1 { b.host.alphaValue = 1 }
         fadeInIdx.removeAll()
         fadeOutIdx.removeAll()
-        for b in blocks {
-            (b.host as? CountedHostingView)?.muteLayout = false
+        for b in allBlocks {
+            b.host.muteLayout = false
             b.host.needsLayout = true
-        }
-        if let f = footer {
-            (f.host as? CountedHostingView)?.muteLayout = false
-            f.host.needsLayout = true
         }
     }
 
@@ -476,12 +472,9 @@ final class PanelCanvas {
             exact += b.current
             let y = exact.rounded()
             let h = y - cursor
-            let clipR = NSRect(x: 0, y: cursor, width: width, height: h)
+            let clipR = NSRect(x: 0, y: cursor, width: Self.width, height: h)
             if b.clip.frame != clipR { b.clip.frame = clipR }
-            // hostSlack keeps this canvas taller than the content so BlockHost's top-glue pins it to the
-            // top; the clip reveals only `current`.
-            let hostR = NSRect(x: 0, y: 0, width: width,
-                               height: (b.contentHeight + hostSlack).rounded(.up))
+            let hostR = hostFrame(of: b)
             if b.host.frame != hostR { b.host.frame = hostR }
             cursor = y
         }
@@ -495,29 +488,22 @@ final class PanelCanvas {
             PanelCanvas.log.log("EXT frame=\(panel.frame.height, format: .fixed(precision: 1)) expected=\(self.lastSetWindowH, format: .fixed(precision: 1))")
         }
         scrollOffset = min(max(scrollOffset, 0), max(0, docH - viewportH))
-        let docR = NSRect(x: 0, y: -scrollOffset, width: width, height: docH)
+        let docR = NSRect(x: 0, y: -scrollOffset, width: Self.width, height: docH)
         if doc.frame != docR { doc.frame = docR }
-        let vpR = NSRect(x: 0, y: footerH, width: width, height: viewportH)
+        let vpR = NSRect(x: 0, y: footerH, width: Self.width, height: viewportH)
         if viewport.frame != vpR { viewport.frame = vpR }
         if let f = footer {
-            let fR = NSRect(x: 0, y: 0, width: width, height: footerH)
+            let fR = NSRect(x: 0, y: 0, width: Self.width, height: footerH)
             if f.clip.frame != fR { f.clip.frame = fR }
-            let fhR = NSRect(x: 0, y: 0, width: width, height: f.contentHeight.rounded(.up))
+            let fhR = NSRect(x: 0, y: 0, width: Self.width, height: f.contentHeight.rounded(.up))
             if f.host.frame != fhR { f.host.frame = fhR }
         }
         // The window itself never moves here; only the shell and its shadow
         // twin do, atomically. Window frames change only at rest.
         let rootH = panel.contentView?.bounds.height ?? 0
         let shellR = NSRect(x: sideMargin, y: (rootH - topMargin - shellH).rounded(),
-                            width: width, height: shellH)
+                            width: Self.width, height: shellH)
         if let shell = shellView, shell.frame != shellR { shell.frame = shellR }
-        let edgeR = CGRect(x: 0, y: 0, width: width, height: Self.bottomEdgeWidth)
-        if bottomEdge.frame != edgeR {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            bottomEdge.frame = edgeR
-            CATransaction.commit()
-        }
         // Shadow twin geometry (outset px, macOS 27 dark-mode bottom stroke, blur cut above the top
         // row): docs/panel-resize.md (Shadow twin).
         let px = 1 / max(panel.backingScaleFactor, 1)
@@ -526,19 +512,18 @@ final class PanelCanvas {
                                  : shellR.insetBy(dx: -px, dy: -px)
         if let sv = shadowView, sv.frame != svR {
             sv.frame = svR
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let inner = CGRect(x: px, y: hidesBottomRim ? 0 : px, width: shellR.width, height: shellR.height)
-            let innerPath = CGPath(roundedRect: inner, cornerWidth: 16, cornerHeight: 16, transform: nil)
-            sv.layer?.shadowPath = innerPath
-            sv.layer?.cornerRadius = 16 + px
-            let maskR = CGRect(origin: .zero, size: svR.size)
-            let p = CGMutablePath()
-            p.addRect(CGRect(x: -60, y: -60, width: svR.width + 120, height: svR.height + 120))
-            p.addPath(innerPath)
-            p.addRect(CGRect(x: -60, y: svR.height + 3, width: svR.width + 120, height: 57))
-            if let mask = shadowMask { mask.frame = maskR; mask.path = p }
-            CATransaction.commit()
+            CATransaction.withoutActions {
+                let inner = CGRect(x: px, y: hidesBottomRim ? 0 : px, width: shellR.width, height: shellR.height)
+                let innerPath = CGPath(roundedRect: inner, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
+                sv.layer?.shadowPath = innerPath
+                sv.layer?.cornerRadius = Self.cornerRadius + px
+                let maskR = CGRect(origin: .zero, size: svR.size)
+                let p = CGMutablePath()
+                p.addRect(CGRect(x: -60, y: -60, width: svR.width + 120, height: svR.height + 120))
+                p.addPath(innerPath)
+                p.addRect(CGRect(x: -60, y: svR.height + 3, width: svR.width + 120, height: 57))
+                if let mask = shadowMask { mask.frame = maskR; mask.path = p }
+            }
         }
         lastShellH = shellH
     }
@@ -548,7 +533,7 @@ final class PanelCanvas {
         // h is the visible height below anchorTopY; the window extends topMargin above it (rim headroom).
         let fullHeight = h.rounded() + topMargin
         let f = NSRect(x: anchorX - sideMargin, y: anchorTopY + topMargin - fullHeight,
-                       width: width + 2 * sideMargin, height: fullHeight)
+                       width: Self.width + 2 * sideMargin, height: fullHeight)
         if panel.frame != f {
             panel.setFrame(f, display: false)
             lastSetWindowH = fullHeight
@@ -569,56 +554,45 @@ final class PanelCanvas {
     /// The CA clone shadow is always worn: switching native/clone per frame flashes at settle
     /// (docs/panel-resize.md, Shadow twin).
     private func useFlightShadow() {
-        // Disabled actions: raw layer changes animate implicitly (0.25s fade), but the native shadow
-        // they replace vanishes instantly, reading as a rim flash.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shadowView?.isHidden = false
-        // Appearance from NSApp, not the panel (off screen and unresolved when first applied). Values
-        // are calibrated per mode (docs/panel-resize.md, Shadow twin).
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let flat = SystemLook.isMacOS27OrLater
-        shellView?.layer?.borderWidth = dark && !flat ? 1 : 0
-        bottomEdge.isHidden = !dark
-        hidesBottomRim = flat && dark
-        shadowView?.layer?.borderColor = NSColor.black
-            .withAlphaComponent(dark ? (flat ? 0.58 : 0.85) : 0.29).cgColor
-        // A whole NSShadow, not a mutated color: AppKit syncs the view's shadow to its layer only on
-        // a display pass.
-        let menuShadow = NSShadow()
-        menuShadow.shadowColor = NSColor.black
-            .withAlphaComponent(dark ? 0.37 : (flat ? 0.08 : 0.21))
-        menuShadow.shadowBlurRadius = 8.5
-        menuShadow.shadowOffset = NSSize(width: 0, height: -4)
-        shadowView?.shadow = menuShadow
-        CATransaction.commit()
-        panel?.hasShadow = false
+        CATransaction.withoutActions {
+            // Appearance from NSApp, not the panel (off screen and unresolved when first applied). Values
+            // are calibrated per mode (docs/panel-resize.md, Shadow twin).
+            let dark = NSApp.effectiveAppearance.isDark
+            let flat = SystemLook.isMacOS27OrLater
+            shellView?.layer?.borderWidth = dark && !flat ? 1 : 0
+            bottomEdge.isHidden = !dark
+            hidesBottomRim = flat && dark
+            shadowView?.layer?.borderColor = NSColor.black
+                .withAlphaComponent(dark ? (flat ? 0.58 : 0.85) : 0.29).cgColor
+            // A whole NSShadow, not a mutated color: AppKit syncs the view's shadow to its layer only on
+            // a display pass.
+            let menuShadow = NSShadow()
+            menuShadow.shadowColor = NSColor.black
+                .withAlphaComponent(dark ? 0.37 : (flat ? 0.08 : 0.21))
+            menuShadow.shadowBlurRadius = 8.5
+            menuShadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadowView?.shadow = menuShadow
+        }
     }
 
-    private func useRestShadow() {
-        useFlightShadow()
-    }
-
-    /// Re-applies appearance-tied rim and shadow tints: useFlightShadow runs only on a flight or
-    /// settle, so a light/dark switch or first open would show the wrong rim.
+    /// Rim, shadow and band follow only light and dark: set again at each open and theme change, never by a
+    /// flight.
     func refreshAppearance() {
         guard panel != nil else { return }
-        useRestShadow()
+        useFlightShadow()
         tintBands()
+        layoutNow()  // the twin ends a pixel higher when hidesBottomRim turns on
     }
 
     /// Paints the detail band (labelColor at 8%, matching SwiftUI's Color.primary band) on banded
     /// blocks' clip layers, resolved against the current appearance.
     func tintBands() {
         let appearance = shellView?.effectiveAppearance ?? NSApp.effectiveAppearance
-        var band = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        var band: CGColor?
         appearance.performAsCurrentDrawingAppearance {
             band = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         }
-        for b in blocks where b.banded {
-            b.clip.wantsLayer = true
-            b.clip.layer?.backgroundColor = band
-        }
+        for b in blocks where b.banded { b.clip.layer?.backgroundColor = band }
     }
 
     func visibleScreenFrame() -> NSRect {
@@ -653,11 +627,9 @@ final class PanelCanvas {
     /// Warm-up pre-paint: draw every block once while invisible (failure map #6).
     func prePaint() {
         ignoreCap = true
-        for b in blocks { b.current = b.contentHeight }
-        footer?.current = footer?.contentHeight ?? 0
+        for b in allBlocks { b.current = b.contentHeight }
         // The window must hold every block at full height for this one paint.
-        let needed = blocks.reduce(topInset + docTopInset + docBottomInset) { $0 + $1.contentHeight }
-            + (footer?.contentHeight ?? 0) + bottomMargin
+        let needed = allBlocks.reduce(topInset + docTopInset + docBottomInset) { $0 + $1.contentHeight } + bottomMargin
         setWindowHeight(needed.rounded())
         layoutNow()
         panel?.display()
