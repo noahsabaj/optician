@@ -218,21 +218,6 @@ final class MirroredModeService: ObservableObject {
         let release = PanelOpenGuard.holdOff(for: 1.5)
         defer { release() }
 
-        let descriptor = CGVirtualDisplayDescriptor()
-        let mm = CGDisplayScreenSize(display.displayID)
-        descriptor.sizeInMillimeters = mm.width > 0 ? mm
-            : CGSize(width: Double(nativeW) / 110.0 * 25.4, height: Double(nativeH) / 110.0 * 25.4)
-        descriptor.maxPixelsWide = UInt32(nativeW * 2)
-        descriptor.maxPixelsHigh = UInt32(nativeH * 2)
-        // A distinct name in system UI (Control Center, Extend picker) reads as a feature, a duplicate
-        // "Name (2)" as a glitch.
-        descriptor.name = String(localized: "\(display.name) (Crisp)")
-        descriptor.vendorID = VirtualDisplayService.crispVirtualVendorID
-        // Stable per monitor; two identical monitors mirroring at once would collide (accepted edge).
-        let panelIdentity = display.vendorNumber ^ display.modelNumber
-        descriptor.productID = panelIdentity != 0 ? panelIdentity : 0x4D52
-        descriptor.serialNum = Self.mirrorSerialMarker
-
         var stops = Self.beyondCapStops(for: display)
         if !stops.contains(where: { $0.width == mustInclude.width && $0.height == mustInclude.height }) {
             stops.append((width: mustInclude.width, height: mustInclude.height))
@@ -245,39 +230,32 @@ final class MirroredModeService: ObservableObject {
 
         // Declares BOTH the 2x backing and half-size pixel mode per stop; backing-only
         // twins enumerate but fail every apply (verified on a 5K2K panel).
-        var modes: [CGVirtualDisplayMode] = []
-        for stop in stops where stop.width >= 1 && stop.height >= 1 {
-            modes.append(CGVirtualDisplayMode(width: UInt(stop.width * 2),
-                                              height: UInt(stop.height * 2),
-                                              refreshRate: rate))
-            modes.append(CGVirtualDisplayMode(width: UInt(stop.width),
-                                              height: UInt(stop.height),
-                                              refreshRate: rate))
+        let modes = stops.filter { $0.width >= 1 && $0.height >= 1 }.flatMap { stop in
+            [2, 1].map { VirtualDisplayService.mode(stop.width * $0, stop.height * $0, rate: rate) }
         }
         guard !modes.isEmpty else {
             Self.log.error("createMirrorVirtual: no beyond-cap stops (native \(nativeW)x\(nativeH))")
             return nil
         }
 
-        let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = true
-        settings.modes = modes
-
-        guard let virtualDisplay = CGVirtualDisplay(descriptor: descriptor) else {
-            Self.log.error("createMirrorVirtual: CGVirtualDisplay init returned nil")
+        let mm = CGDisplayScreenSize(display.displayID)
+        // Stable per monitor; two identical monitors mirroring at once would collide (accepted edge).
+        let panelIdentity = display.vendorNumber ^ display.modelNumber
+        do {
+            let virtualDisplay = try await VirtualDisplayService.build(
+                // A distinct name in system UI (Control Center, Extend picker) reads as a feature, a duplicate
+                // "Name (2)" as a glitch.
+                name: String(localized: "\(display.name) (Crisp)"),
+                width: nativeW * 2, height: nativeH * 2,
+                millimeters: mm.width > 0 ? mm : VirtualDisplayService.millimeters(nativeW, nativeH),
+                productID: panelIdentity != 0 ? panelIdentity : 0x4D52, serialNumber: Self.mirrorSerialMarker,
+                hiDPI: true, modes: modes)
+            Self.log.info("createMirrorVirtual: virtual \(virtualDisplay.displayID) up, \(modes.count) modes declared")
+            return virtualDisplay
+        } catch {
+            Self.log.error("createMirrorVirtual: \(error.reason, privacy: .public)")
             return nil
         }
-        let vd = virtualDisplay
-        let s = settings
-        let applied: Bool = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            vd.apply(s)
-        }
-        guard applied, virtualDisplay.displayID != kCGNullDirectDisplay else {
-            Self.log.error("createMirrorVirtual: applySettings \(applied ? "ok but null displayID" : "failed") (\(modes.count) modes)")
-            return nil
-        }
-        Self.log.info("createMirrorVirtual: virtual \(virtualDisplay.displayID) up, \(modes.count) modes declared")
-        return virtualDisplay
     }
 
     // MARK: - Helpers

@@ -124,80 +124,74 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
 
     // MARK: - Create / Destroy
 
-    /// Descriptor build and CGVirtualDisplay init run on the main actor (the API requires it); only `apply`
-    /// runs off-main, since it can block on WindowServer IPC. See docs/display-notes.md
-    /// (VirtualDisplayService.create).
     @discardableResult
     func create(config: VirtualDisplayConfig) async -> Bool {
         // A stored size comes from defaults; a negative or huge one trapped here at every launch.
-        guard let pixelsWide = UInt32(exactly: config.width), let pixelsHigh = UInt32(exactly: config.height),
-              pixelsWide > 0, pixelsHigh > 0 else { return false }
+        guard UInt32(exactly: config.width) ?? 0 > 0, UInt32(exactly: config.height) ?? 0 > 0 else { return false }
         // Registration pops macOS's own "what to show" picker, which steals key focus and
         // would trip the panel's auto-dismiss; harmless at launch since the panel isn't open then.
         let release = PanelOpenGuard.holdOff(for: 1.5)
         defer { release() }
 
-        let w = config.width
-        let h = config.height
-        let hiDPI = config.hiDPI
-
-        let descriptor = CGVirtualDisplayDescriptor()
-        let ppi: Double = 110.0
-        descriptor.sizeInMillimeters = CGSize(
-            width: Double(w) / ppi * 25.4,
-            height: Double(h) / ppi * 25.4
-        )
-        descriptor.maxPixelsWide = pixelsWide
-        descriptor.maxPixelsHigh = pixelsHigh
-        descriptor.name = config.name.isEmpty ? String(localized: "Crisp Virtual") : config.name
-        descriptor.vendorID = Self.crispVirtualVendorID  // must be non-zero or init returns nil
-        // Unique per config and stable across recreations: macOS keys per-display settings (including "what
-        // to show") on this identity.
-        descriptor.productID = config.productID
-        descriptor.serialNum = config.serialNumber
-        // DO NOT set queue or color primaries: not needed, and may interfere with creation.
-
-        guard let virtualDisplay = CGVirtualDisplay(descriptor: descriptor) else {
-            return false
-        }
-
-        let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = hiDPI
-
-        var modes: [CGVirtualDisplayMode] = []
-        let refreshRates = [config.refreshRate] + Self.refreshRateOptions.filter { $0 != config.refreshRate }
-        for rate in refreshRates {
-            modes.append(CGVirtualDisplayMode(width: UInt(w), height: UInt(h), refreshRate: rate))
-        }
-        if hiDPI {
-            let hw = w / 2, hh = h / 2
-            if hw >= 1, hh >= 1 {
-                for rate in refreshRates {
-                    modes.append(CGVirtualDisplayMode(width: UInt(hw), height: UInt(hh), refreshRate: rate))
-                }
-            }
-            let qw = w / 4, qh = h / 4
-            if qw >= 1, qh >= 1 {
-                for rate in refreshRates {
-                    modes.append(CGVirtualDisplayMode(width: UInt(qw), height: UInt(qh), refreshRate: rate))
-                }
-            }
-        }
-        settings.modes = modes
-
-        let vd = virtualDisplay
-        let s = settings
-        let applyResult: Bool = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) {
-            vd.apply(s)
-        }
-        guard applyResult else { return false }
-        guard virtualDisplay.displayID != kCGNullDirectDisplay else { return false }
+        let rates = [config.refreshRate] + Self.refreshRateOptions.filter { $0 != config.refreshRate }
+        let modes = (config.hiDPI ? [1, 2, 4] : [1])
+            .map { (width: config.width / $0, height: config.height / $0) }
+            .filter { $0.width >= 1 && $0.height >= 1 }
+            .flatMap { size in rates.map { Self.mode(size.width, size.height, rate: $0) } }
+        guard let virtualDisplay = try? await Self.build(
+            name: config.name.isEmpty ? String(localized: "Crisp Virtual") : config.name,
+            width: config.width, height: config.height,
+            // Unique per config and stable across recreations: macOS keys per-display settings (including "what
+            // to show") on this identity.
+            productID: config.productID, serialNumber: config.serialNumber,
+            hiDPI: config.hiDPI, modes: modes) else { return false }
 
         activeDisplayObjects[config.id] = virtualDisplay
         activeConfigIDs.insert(config.id)
 
         await applyConfiguredResolution(virtualDisplay.displayID, config: config)
         return true
+    }
+
+    struct BuildFailure: Error { let reason: String }
+
+    /// Descriptor build and CGVirtualDisplay init run on the main actor (the API requires it); only `apply`
+    /// runs off-main, since it can block on WindowServer IPC. See docs/display-notes.md
+    /// (VirtualDisplayService.create).
+    static func build(
+        name: String, width: Int, height: Int, millimeters: CGSize? = nil,
+        productID: UInt32, serialNumber: UInt32, hiDPI: Bool, modes: [CGVirtualDisplayMode]
+    ) async throws(BuildFailure) -> CGVirtualDisplay {
+        let descriptor = CGVirtualDisplayDescriptor()
+        descriptor.sizeInMillimeters = millimeters ?? Self.millimeters(width, height)
+        descriptor.maxPixelsWide = UInt32(width)
+        descriptor.maxPixelsHigh = UInt32(height)
+        descriptor.name = name
+        descriptor.vendorID = crispVirtualVendorID  // must be non-zero or init returns nil
+        descriptor.productID = productID
+        descriptor.serialNum = serialNumber
+        // DO NOT set queue or color primaries: not needed, and may interfere with creation.
+        guard let virtualDisplay = CGVirtualDisplay(descriptor: descriptor) else {
+            throw BuildFailure(reason: "CGVirtualDisplay init returned nil")
+        }
+
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = hiDPI
+        settings.modes = modes
+        let applied = await CGHelpers.runWithTimeout(seconds: 10, fallback: false) { virtualDisplay.apply(settings) }
+        guard applied, virtualDisplay.displayID != kCGNullDirectDisplay else {
+            throw BuildFailure(reason: "applySettings \(applied ? "ok but null displayID" : "failed") (\(modes.count) modes)")
+        }
+        return virtualDisplay
+    }
+
+    static func mode(_ width: Int, _ height: Int, rate: Double) -> CGVirtualDisplayMode {
+        CGVirtualDisplayMode(width: UInt(width), height: UInt(height), refreshRate: rate)
+    }
+
+    /// The physical size of a real panel of that resolution, at 110 PPI.
+    static func millimeters(_ width: Int, _ height: Int) -> CGSize {
+        CGSize(width: Double(width) / 110 * 25.4, height: Double(height) / 110 * 25.4)
     }
 
     /// Sets the configured start mode (macOS gives a high-resolution virtual display a scaled default).
