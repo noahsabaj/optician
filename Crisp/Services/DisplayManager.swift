@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import AppKit
+import Combine
 import os.log
 
 // Must be a top-level function, not a closure, to be used as a C function pointer.
@@ -87,6 +88,7 @@ class DisplayManager: ObservableObject {
     /// What each external ID named at the last refresh: only IDs whose fingerprint changed invalidate their
     /// DDC transport.
     private var externalChannelFingerprints: [CGDirectDisplayID: String] = [:]
+    private var settled: AnyCancellable?
 
     init() {
         DisplayManagerAccessor.shared.manager = self
@@ -99,6 +101,8 @@ class DisplayManager: ObservableObject {
         NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
             Task { self?.refreshDisplayNames() }
         }
+        // A new mode resets the color table, on a busy Mac after everything here has written it.
+        settled = screensSettled.sink { _ in GammaService.shared.reapplyAllActive() }
     }
 
     /// Replaces a "Display N" fallback left by the connect-time race (see init), and

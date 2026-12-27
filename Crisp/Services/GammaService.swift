@@ -38,8 +38,8 @@ final class GammaService: @unchecked Sendable {
         NotificationCenter.default.onMain(NSScreen.colorSpaceDidChangeNotification) { [weak self] in self?.reapplyAllActive() }
     }
 
-    /// The software dim is in the same table, so the profile change reset it too.
-    private func reapplyAllActive() {
+    /// The software dim is in the same table, so what reset an adjustment reset it too.
+    func reapplyAllActive() {
         for id in CGHelpers.onlineDisplays() where !reapply(for: id) {
             BrightnessService.shared.reapplySoftwareDim(for: id)
         }
