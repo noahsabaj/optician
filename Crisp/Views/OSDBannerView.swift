@@ -123,15 +123,17 @@ struct OSDBannerView: View {
     /// Measured: see docs/osd-notes.md (Track (inactive vs. key window)).
     private static let tickInset: CGFloat = 4.5
 
-    /// The 16 steps the keys move between: 2 pt dots, 6 pt below the track's centre line. The pointer takes
+    private static let steps = Int(BrightnessKeySteps.stops)
+
+    /// The steps the keys move between: 2 pt dots, 6 pt below the track's centre line. The pointer takes
     /// them away with the whole resting track, as on the HUD.
     private var ticks: some View {
         HStack(spacing: 0) {
-            ForEach(0..<17) { tick in
+            ForEach(0...Self.steps, id: \.self) { tick in
                 // Measured: see docs/osd-notes.md (Track (inactive vs. key window)).
                 Circle().fill(.white.opacity(OSDBannerService.drawsMacOS27Capsule ? 0.19 : 0.11))
                     .frame(width: 2, height: 2)
-                if tick < 16 { Spacer(minLength: 0) }
+                if tick < Self.steps { Spacer(minLength: 0) }
             }
         }
         .padding(.horizontal, Self.tickInset - 1)
