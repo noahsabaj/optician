@@ -507,9 +507,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
                 Self.log.error("\(action, privacy: .public) \(displayID, privacy: .public): SLSConfigureDisplayEnabled failed \(setErr.rawValue, privacy: .public)")
                 return .failure(.configurationFailed(setErr))
             }
-            // The call that can block: keeps running after the 10s wrapper gives up (it can
-            // only stop waiting, not cancel), and WindowServer holding it can stall the whole
-            // machine, not just Crisp (issue #33). Timed unconditionally for captures.
+            // The call that can block, and WindowServer holding it can stall the whole machine, not
+            // just Crisp (issue #33). Timed unconditionally for captures.
             let committing = DispatchTime.now()
             let complete = CGCompleteDisplayConfiguration(cfg, .permanently)
             let commitMs = DDCService.millisSince(committing)
@@ -523,8 +522,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
             }
             return .success(())
         }
-        // Not the same as what WindowServer will actually do: on a wrapper timeout this
-        // reports failure at ~10000ms while the commit keeps running.
+        // Not the same as what WindowServer will actually do (see ToggleError.timedOut).
         let waitedMs = DDCService.millisSince(waited)
         if case .failure = result {
             Self.log.notice("\(action, privacy: .public) \(displayID, privacy: .public): reported failure after \(Int(waitedMs), privacy: .public) ms")

@@ -199,8 +199,7 @@ final class MirroredModeService {
         let (nativeW, nativeH) = display.nativeResolution
         guard nativeW > 0, nativeH > 0 else { return nil }
 
-        // Registration pops macOS's picker, which trips the panel's auto-dismiss (as in
-        // VirtualDisplayService.create).
+        // For macOS's picker, as in VirtualDisplayService.create.
         let release = PanelOpenGuard.holdOff(for: 1.5)
         defer { release() }
 
