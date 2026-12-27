@@ -18,7 +18,7 @@ final class CrispControlVirtualDisplayTests: XCTestCase {
         let list = CrispControlModel.handle(
             #"{"command":"listVirtualDisplays"}"#, displays: [], virtualDisplays: [virtual("V1", "Headless", active: true)]
         )
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: CrispControlModel.encode(list.response)) as? [String: Any])
+        let json = try jsonObject(CrispControlModel.encode(list.response))
         let listed = try XCTUnwrap((json["virtualDisplays"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(listed.keys), ["id", "name", "width", "height", "hiDPI", "active", "refreshRate"])
     }

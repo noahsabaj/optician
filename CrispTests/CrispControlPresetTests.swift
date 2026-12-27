@@ -11,9 +11,7 @@ final class CrispControlPresetTests: XCTestCase {
         )
         let list = CrispControlModel.handle(#"{"command":"listPresets"}"#, displays: [], presets: [preset])
         XCTAssertEqual(list.response, .init(presets: [preset]))
-        let json = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: CrispControlModel.encode(list.response)) as? [String: Any]
-        )
+        let json = try jsonObject(CrispControlModel.encode(list.response))
         let listed = try XCTUnwrap((json["presets"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(listed.keys), ["id", "name", "captures", "displays", "active"])
         XCTAssertEqual(listed["captures"] as? [String], ["brightness", "imageAdjustment"])

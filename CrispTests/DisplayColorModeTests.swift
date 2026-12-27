@@ -74,7 +74,7 @@ final class DisplayColorModeTests: XCTestCase {
     func testSavedChoiceRoundTripsWithoutVolatileID() throws {
         let saved = SavedColorMode(mode(id: 123), timing: timing())
         let data = try JSONEncoder().encode(saved)
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let json = try jsonObject(data)
         XCTAssertNil(json["id"])
         let decoded = try JSONDecoder().decode(SavedColorMode.self, from: data)
         XCTAssertTrue(decoded.matches(mode(id: 999)))

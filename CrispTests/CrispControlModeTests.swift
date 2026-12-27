@@ -64,9 +64,8 @@ final class CrispControlModeTests: XCTestCase {
     }
 
     func testModeAndVolumeRefusals() {
-        let held = CrispControlDisplay(id: 9, name: "M32UC", brightness: 0, isBuiltin: false, uuid: "H", connected: false)
         let silent = CrispControlDisplay(id: 8, name: "U2412M", brightness: 50, isBuiltin: false, uuid: "S")
-        let cases: [(String, String)] = [
+        assertRefused([
             (#"{"command":"setMode","selector":"7","width":1024,"height":768}"#,
              "the display has no such mode; 'crispctl display mode list 7' lists them"),
             (#"{"command":"listModes","selector":"8"}"#, "this display lists no modes"),
@@ -74,13 +73,7 @@ final class CrispControlModeTests: XCTestCase {
             (#"{"command":"getVolume","selector":"8"}"#, "volume control is not available for this display"),
             (#"{"command":"setVolume","selector":"7","value":140}"#, "volume must be between 0 and 100"),
             (#"{"command":"getVolume"}"#, "display is required")
-        ]
-        for (request, error) in cases {
-            let result = handle(request, displays: [display, silent, held])
-            XCTAssertEqual(result.response.error, error, request)
-            XCTAssertNil(result.modeChange, request)
-            XCTAssertNil(result.volumeChange, request)
-        }
+        ]) { handle($0, displays: [display, silent, .held]) }
     }
 
     func testMuteChangesOnlyWhenTheStateDiffers() {

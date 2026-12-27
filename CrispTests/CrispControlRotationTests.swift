@@ -2,12 +2,8 @@ import XCTest
 
 /// crispctl's rotation commands (#258): which displays they reach, and which they refuse.
 final class CrispControlRotationTests: XCTestCase {
-    private let display = CrispControlDisplay(
-        id: 7, name: "Q27G3XMN", brightness: 56, isBuiltin: false, uuid: "37D8832A-2D66-02CA-B9F7-8F30A301B230"
-    )
-
-    private func handle(_ request: String, displays: [CrispControlDisplay]? = nil) -> CrispControlResult {
-        CrispControlModel.handle(request, displays: displays ?? [display], rotation: { $0 == 7 ? 90 : nil })
+    private func handle(_ request: String, displays: [CrispControlDisplay] = [.aoc]) -> CrispControlResult {
+        CrispControlModel.handle(request, displays: displays, rotation: { $0 == 7 ? 90 : nil })
     }
 
     func testRotationIsReadAndOnlyAnotherRotationIsAChange() {
@@ -21,18 +17,12 @@ final class CrispControlRotationTests: XCTestCase {
 
     func testRotationRefusesWhatThePanelHasNoRowFor() {
         let virtual = CrispControlDisplay(id: 8, name: "Virtual", brightness: 50, isBuiltin: false, uuid: "V")
-        let held = CrispControlDisplay(id: 9, name: "M32UC", brightness: 0, isBuiltin: false, uuid: "H", connected: false)
-        let cases: [(String, String)] = [
+        assertRefused([
             (#"{"command":"getRotation","selector":"8"}"#, "rotation is not available for this display"),
             (#"{"command":"getRotation","selector":"9"}"#, "display is not connected"),
             (#"{"command":"setRotation","selector":"7","rotation":45}"#, "rotation must be 0, 90, 180 or 270"),
             (#"{"command":"getRotation"}"#, "display is required")
-        ]
-        for (request, error) in cases {
-            let result = handle(request, displays: [display, virtual, held])
-            XCTAssertEqual(result.response.error, error, request)
-            XCTAssertNil(result.rotationChange, request)
-        }
+        ]) { handle($0, displays: [.aoc, virtual, .held]) }
     }
 
     func testParserTakesOnlyTheFourRotations() {

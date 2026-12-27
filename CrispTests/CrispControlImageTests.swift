@@ -50,7 +50,7 @@ final class CrispControlImageTests: XCTestCase {
         }
         adjustment = adjustment.setting(.quantization, to: 64).setting(.invert, to: 1)
         let values = adjustment.controlValues(displayID: 7, uuid: "AAA", name: "Display")
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(values)) as? [String: Any])
+        let json = try jsonObject(JSONEncoder().encode(values))
         for (index, setting) in settings.enumerated() {
             let key = setting.rawValue.replacingOccurrences(of: "-g", with: "G")
             XCTAssertEqual(json[key] as? Double, Double(index + 1), setting.rawValue)
