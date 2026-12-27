@@ -12,7 +12,7 @@ final class MirroredModeService: ObservableObject {
     static let shared = MirroredModeService()
     private init() {}
 
-    private static let log = Logger(subsystem: "com.crisp.app", category: "mirroredmode")
+    private static let log = Logger("mirroredmode")
 
     private var active: [CGDirectDisplayID: CGVirtualDisplay] = [:]
 

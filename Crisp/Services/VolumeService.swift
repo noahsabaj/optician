@@ -13,7 +13,7 @@ final class VolumeService: ObservableObject {
     static let shared = VolumeService()
     private init() {}
 
-    private static let log = Logger(subsystem: "com.crisp.app", category: "volume")
+    private static let log = Logger("volume")
 
     /// Max volume per display (usually 100), from the probe read through DDCVolumeMax.
     private var ddcMax: [CGDirectDisplayID: UInt16] = [:]

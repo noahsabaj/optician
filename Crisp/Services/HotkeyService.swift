@@ -9,7 +9,7 @@ final class HotkeyService {
     static let shared = HotkeyService()
     private init() {}
 
-    private static let log = Logger(subsystem: "com.crisp.app", category: "hotkey")
+    private static let log = Logger("hotkey")
 
     private enum Target {
         case preset(UUID)

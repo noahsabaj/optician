@@ -9,7 +9,7 @@ import os
 @MainActor
 final class DisplayColorModeService {
     static let shared = DisplayColorModeService()
-    private static let log = Logger(subsystem: "com.crisp.app", category: "display")
+    private static let log = Logger("display")
     private init() {}
 
     private struct DisplayEntry {

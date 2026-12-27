@@ -160,7 +160,7 @@ final class BrightnessService: @unchecked Sendable {
 
     // MARK: - DDC Availability Cache
 
-    private static let log = Logger(subsystem: "com.crisp.app", category: "brightness")
+    private static let log = Logger("brightness")
 
     /// nil: not yet known. true: a DDC write succeeded once. false: DDC failed, use the gamma fallback.
     private var ddcAvailable: [CGDirectDisplayID: Bool] = [:]

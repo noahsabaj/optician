@@ -17,7 +17,7 @@ final class DDCService: @unchecked Sendable {
     static let volumeVCP: UInt8     = 0x62
 
     /// See docs/ddc-notes.md for log categories. Serials never appear in logs.
-    private static let log = Logger(subsystem: "com.crisp.app", category: "ddc")
+    private static let log = Logger("ddc")
     /// Logged at notice above this (#72).
     private static let slowOpThresholdMs = 500.0
 
@@ -64,9 +64,7 @@ final class DDCService: @unchecked Sendable {
 
     /// Stable channel location, so callers can tell a renumber from a moved panel.
     func channelLocation(for displayID: CGDirectDisplayID) -> String? {
-        guard let dictionary = _CoreDisplayCreateInfoDictionary?(displayID)?.takeRetainedValue()
-                as NSDictionary? else { return nil }
-        return dictionary[kIODisplayLocationKey] as? String
+        CGHelpers.coreDisplayInfo(for: displayID)?[kIODisplayLocationKey] as? String
     }
 
     // MARK: - ARM64 IOAVService Path

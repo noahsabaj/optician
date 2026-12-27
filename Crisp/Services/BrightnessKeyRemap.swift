@@ -10,7 +10,7 @@ import os
 @MainActor
 final class BrightnessKeyRemap: ObservableObject {
     static let shared = BrightnessKeyRemap()
-    private static let log = Logger(subsystem: "com.crisp.app", category: "keys")
+    private static let log = Logger("keys")
     private static let defaultsKey = "optician.brightnessKeyRemap"
     /// The remap is in macOS right now; still set at launch, it was left by a crash.
     private static let presentKey = "optician.brightnessKeyRemapPresent"

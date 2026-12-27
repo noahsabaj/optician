@@ -3,14 +3,10 @@ import CoreGraphics
 import IOKit
 import os
 
-/// CoreDisplay's per-display info dictionary. Also read by PhysicalDisplayToggleService (kCGDisplayIsVirtualDevice).
-let _CoreDisplayCreateInfoDictionary = privateSymbol(PrivateFramework.coreDisplay, "CoreDisplay_DisplayCreateInfoDictionary",
-    as: (@convention(c) (CGDirectDisplayID) -> Unmanaged<CFDictionary>?).self)
-
 /// The display's absolute-luminance ceiling, to put built-in and DDC brightness on one scale. Apple publishes
 /// SDR nits through CoreDisplay; an external publishes CTA/EDID max luminance in IORegistry as 16.16.
 enum DisplayLuminanceService {
-    private static let log = Logger(subsystem: "com.crisp.app", category: "brightness")
+    private static let log = Logger("brightness")
     /// Below 40 nits is no display panel; above 10 000 is no nominal peak.
     private static let plausibleNits: ClosedRange<Double> = 40...10_000
 
@@ -21,8 +17,7 @@ enum DisplayLuminanceService {
     }
 
     private static func builtinMaximumSDRNits(displayID: CGDirectDisplayID) -> Double? {
-        guard let dictionary = _CoreDisplayCreateInfoDictionary?(displayID)?.takeRetainedValue()
-                as? [String: Any] else { return nil }
+        guard let dictionary = CGHelpers.coreDisplayInfo(for: displayID) else { return nil }
         // Non-reference is the normal XDR preset; the reference peak is the fallback for fixed-luminance presets.
         for key in ["NonReferencePeakSDRLuminance", "ReferencePeakSDRLuminance"] {
             if let value = number(dictionary[key]), plausibleNits.contains(value) { return value }

@@ -11,7 +11,7 @@ enum BrightnessKeyTarget: String, CaseIterable, Codable {
 
 @MainActor
 final class SettingsService: ObservableObject, @unchecked Sendable {
-    private static let log = Logger(subsystem: "com.crisp.app", category: "settings")
+    private static let log = Logger("settings")
     static let shared = SettingsService()
 
     private let defaults = UserDefaults.standard

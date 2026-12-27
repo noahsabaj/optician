@@ -80,7 +80,7 @@ final class ReconfigEvents {
 
 @MainActor
 class DisplayManager: ObservableObject {
-    private static let log = Logger(subsystem: "com.crisp.app", category: "display")
+    private static let log = Logger("display")
 
     @Published var displays: [DisplayInfo] = []
     @Published var activePanelDisplayID: CGDirectDisplayID?
@@ -95,6 +95,7 @@ class DisplayManager: ObservableObject {
     private var externalChannelFingerprints: [CGDirectDisplayID: String] = [:]
 
     init() {
+        DisplayManagerAccessor.shared.manager = self
         PhysicalDisplayToggleService.shared.displayManager = self
         refreshDisplays()
         setupReconfigCallback()
@@ -207,7 +208,6 @@ class DisplayManager: ObservableObject {
         }
 
         displays = updatedDisplays
-        DisplayManagerAccessor.shared.displays = updatedDisplays
 
         // Migrates a legacy display-ID-keyed gamma adjustment to the UUID key before a saved one is
         // reapplied (#32).
@@ -365,4 +365,15 @@ class DisplayManager: ObservableObject {
         }
     }
 
+}
+
+/// The display list, for the services that have no manager of their own.
+@MainActor
+final class DisplayManagerAccessor {
+    static let shared = DisplayManagerAccessor()
+    weak var manager: DisplayManager?
+    var displays: [DisplayInfo] { manager?.displays ?? [] }
+    /// The display the pointer is on.
+    var underPointer: DisplayInfo? { NSScreen.underPointer?.displayIDIfKnown.flatMap(displays.withID) }
+    private init() {}
 }

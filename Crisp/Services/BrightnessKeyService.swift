@@ -113,7 +113,7 @@ final class BrightnessKeyService: @unchecked Sendable {
     private nonisolated static let nxKeytypeMute: Int = 7
 
     /// Notice level: #57 lost a round trip on a silently dead tap.
-    private nonisolated static let log = Logger(subsystem: "com.crisp.app", category: "keys")
+    private nonisolated static let log = Logger("keys")
 
     // MARK: - Start / Stop
 

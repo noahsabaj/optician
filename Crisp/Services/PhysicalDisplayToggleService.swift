@@ -119,7 +119,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
 
     /// Every step here logs: issue #33 (a whole-machine freeze on reconnect) had only
     /// WindowServer's side of the story. See docs/display-notes.md (PhysicalDisplayToggleService).
-    private nonisolated static let log = Logger(subsystem: "com.crisp.app", category: "display")
+    private nonisolated static let log = Logger("display")
 
     /// Matches DDCService's threshold so slow operations read the same across categories.
     private nonisolated static let slowOpThresholdMs = 500.0
@@ -195,7 +195,7 @@ final class PhysicalDisplayToggleService: ObservableObject {
     /// display WindowServer is mid-re-enumerating. See docs/display-notes.md
     /// (phantomAwareActiveDisplayCount).
     private static func hasProductName(_ id: CGDirectDisplayID) -> Bool {
-        guard let info = _CoreDisplayCreateInfoDictionary?(id)?.takeRetainedValue() as? [String: Any] else {
+        guard let info = CGHelpers.coreDisplayInfo(for: id) else {
             return false
         }
         if let names = info["DisplayProductName"] as? [String: Any] {

@@ -19,6 +19,11 @@ enum DDCServiceMatcher {
             self.serial = serial
             self.location = location
         }
+
+        init(displayID: CGDirectDisplayID, location: String? = nil) {
+            self.init(vendor: CGDisplayVendorNumber(displayID), product: CGDisplayModelNumber(displayID),
+                      serial: CGDisplaySerialNumber(displayID), location: location)
+        }
     }
 
     struct Result: Equatable {

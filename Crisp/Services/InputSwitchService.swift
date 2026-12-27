@@ -9,7 +9,7 @@ import os.log
 final class InputSwitchService: ObservableObject {
     static let shared = InputSwitchService()
 
-    private static let log = Logger(subsystem: "com.crisp.app", category: "ddc")
+    private static let log = Logger("ddc")
 
     /// Inputs each monitor's capabilities string lists, by display uuid. Read once: it takes 10 to 30 s on some.
     @Published private(set) var listed: [String: [UInt16]]

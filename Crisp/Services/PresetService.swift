@@ -5,7 +5,7 @@ import os.log
 @MainActor
 final class PresetService: ObservableObject, @unchecked Sendable {
     static let shared = PresetService()
-    private static let log = Logger(subsystem: "com.crisp.app", category: "preset")
+    private static let log = Logger("preset")
 
     @Published var presets: [DisplayPreset] = []
     @Published var isApplying: Bool = false

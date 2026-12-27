@@ -6,7 +6,7 @@ import os
 @MainActor
 final class CheckupMonitor: ObservableObject {
     static let shared = CheckupMonitor()
-    private static let log = Logger(subsystem: "com.crisp.app", category: "checkup")
+    private static let log = Logger("checkup")
     private static let defaultsKey = "optician.checkupHistory"
     /// After a wake the app and macOS keep putting modes and formats back for about 15 s.
     static let settleTime = Duration.seconds(20)

@@ -191,7 +191,7 @@ final class PanelBlock {
 
 @MainActor
 final class PanelCanvas {
-    nonisolated static let log = Logger(subsystem: "com.crisp.app", category: "panelcanvas")
+    nonisolated static let log = Logger("panelcanvas")
 
     let width: CGFloat = 308
     let sideMargin: CGFloat = 40

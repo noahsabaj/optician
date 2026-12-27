@@ -380,3 +380,8 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
 extension DisplayInfo {
     var presetUUID: String { VirtualDisplayService.shared.presetUUID(of: self) }
 }
+
+extension [DisplayInfo] {
+    /// All but the virtual displays made here.
+    @MainActor var physical: [DisplayInfo] { filter { !VirtualDisplayService.shared.isVirtualDisplay($0.displayID) } }
+}

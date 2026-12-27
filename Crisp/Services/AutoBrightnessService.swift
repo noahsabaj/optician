@@ -278,12 +278,3 @@ final class AutoBrightnessService: ObservableObject, @unchecked Sendable {
         UserDefaults.standard.set(relativeMode, forKey: relativeKey)
     }
 }
-
-// MARK: - Display Manager Accessor
-
-@MainActor
-final class DisplayManagerAccessor {
-    static let shared = DisplayManagerAccessor()
-    var displays: [DisplayInfo] = []
-    private init() {}
-}

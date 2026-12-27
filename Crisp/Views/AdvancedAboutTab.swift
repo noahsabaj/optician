@@ -122,7 +122,7 @@ private enum DebugInfo {
         guard let store = local ?? (try? OSLogStore(scope: .currentProcessIdentifier)),
               let entries = try? store.getEntries(
                 at: store.position(date: Date().addingTimeInterval(-30 * 60)),
-                matching: NSPredicate(format: "subsystem == %@", "com.crisp.app")) else { return ([], false) }
+                matching: NSPredicate(format: "subsystem == %@", Logger.appSubsystem)) else { return ([], false) }
         let format = DateFormatter()
         format.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         let lines = entries.compactMap { $0 as? OSLogEntryLog }.map {

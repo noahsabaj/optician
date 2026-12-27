@@ -16,7 +16,7 @@ final class ResolutionService: @unchecked Sendable {
         UserDefaults.standard.removeObject(forKey: "crisp.ResolutionService.savedModesByUUID")
     }
 
-    nonisolated private static let log = Logger(subsystem: "com.crisp.app", category: "display")
+    nonisolated private static let log = Logger("display")
 
     /// Held by attributes, not ioDisplayModeID, which macOS reassigns when the mode list rebuilds. See
     /// docs/display-notes.md (ResolutionService).

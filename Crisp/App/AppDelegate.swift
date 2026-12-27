@@ -7,7 +7,7 @@ import os.log
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private static let log = Logger(subsystem: "com.crisp.app", category: "app")
+    private static let log = Logger("app")
     private var wakeObservers: [NSObjectProtocol] = []
     private var wakeTask: Task<Void, Never>?
     /// Set by didWake only: the True Tone re-assert is for a full wake, where the external is

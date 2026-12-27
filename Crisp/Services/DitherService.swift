@@ -10,7 +10,7 @@ import os
 @MainActor
 final class DitherService {
     static let shared = DitherService()
-    private static let log = Logger(subsystem: "com.crisp.app", category: "display")
+    private static let log = Logger("display")
 
     private static let offKey = "crisp.ditherOffUUIDs"
     private static let property = "enableDither" as CFString

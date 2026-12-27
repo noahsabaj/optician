@@ -5,7 +5,7 @@ import os
 /// /usr/local/bin, behind the same admin prompt as the HiDPI override (root-owned dir).
 @MainActor
 enum CrispctlInstaller {
-    private static let log = Logger(subsystem: "com.crisp.app", category: "app")
+    private static let log = Logger("app")
     static let linkPath = "/usr/local/bin/opticianctl"
     static let bundledPath = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/opticianctl").path
 
