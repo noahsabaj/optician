@@ -244,15 +244,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Status item + panel
 
     private func setupStatusItem() {
-        // macOS 27 sizes a menu bar item around its image, and a square item is 11 pt narrower than a
-        // native one, which a fixed length can't follow.
-        let length = SystemLook.isMacOS27OrLater ? NSStatusItem.variableLength : NSStatusItem.squareLength
-        let item = NSStatusBar.system.statusItem(withLength: length)
+        // The action is for accessibility (AXPress); real clicks are intercepted below and never reach the button.
+        let item = NSStatusItem.make(target: self, action: #selector(togglePanel))
         item.button?.image = MenuBarIcon.symbol("eyeglasses", description: "Optician")
-        // Action stays wired for accessibility (AXPress); real clicks are
-        // intercepted below and never reach the button.
-        item.button?.target = self
-        item.button?.action = #selector(togglePanel)
         // NSStatusBarButton's click tracking fights a persistent highlight: intercept and swallow clicks
         // so showPanel/closePanel own it. Cmd-clicks pass through. Under an expanded interface session
         // (macOS 27) the system owns the left click and light; a right click asks for one.
@@ -276,7 +270,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if #available(macOS 26.0, *) {
             OSDBannerService.shared.statusItem = item
             OSDBannerService.shared.setHighlight = { [weak self] lit in
-                guard let self else { return }
+                // A held key asks again at every repeat.
+                guard let self, self.bannerLightsStatusItem != lit else { return }
                 self.bannerLightsStatusItem = lit
                 self.refreshStatusItemLight()
             }
@@ -294,14 +289,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        updateStatusIcon(active: KeepAwakeService.shared.isActive, animated: false)
         // The cup (#266) already says Keep Awake is on, so the dot hides while it shows.
         keepAwakeCancellable = KeepAwakeService.shared.$isActive
             .combineLatest(SettingsService.shared.$showKeepAwakeInMenuBar)
             .combineLatest(CheckupMonitor.shared.$worse)
             .sink { [weak self] keepAwake, worse in
                 let awake = keepAwake.0 && !keepAwake.1
-                self?.updateStatusIcon(active: awake || !worse.isEmpty, animated: true, isWarning: !worse.isEmpty)
+                self?.updateStatusIcon(active: awake || !worse.isEmpty, isWarning: !worse.isEmpty)
             }
         keepAwakeItem = KeepAwakeStatusItem()
     }
@@ -632,13 +626,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             topY = screen.visibleFrame.maxY - 1
         }
         // After a reconnect storm prefer the display the panel opened on, or the screen of a press on the
-        // item. The menu bar mirrors across displays: mirror the item's offset from the right edge.
+        // item.
         let target = preferOrigin
             ? NSScreen.screens.first { CGHelpers.uuidString(for: $0.displayID) == panelOriginDisplayUUID }
             : Self.pressedScreen
         if let origin = target, let bs = btnScreen, origin != bs {
             screen = origin
-            anchorMidX = origin.frame.maxX - (bs.frame.maxX - btnFrame.midX)
+            anchorMidX = StatusItemMirror.frame(of: btnFrame, on: bs.frame, mirroredTo: origin.frame).midX
             topY = origin.visibleFrame.maxY - 1
         }
         displayManager.activePanelDisplayID = screen?.displayID
@@ -1102,21 +1096,18 @@ extension AppDelegate: @MainActor NSStatusItemExpandedInterfaceDelegate {
 
 extension AppDelegate {
     /// `isWarning`: the Checkup has news, which outranks Keep Awake.
-    private func updateStatusIcon(active: Bool, animated: Bool, isWarning: Bool = false) {
+    private func updateStatusIcon(active: Bool, isWarning: Bool) {
         guard let button = statusItem?.button else { return }
         let badge = keepAwakeBadge ?? makeKeepAwakeBadge(on: button)
         keepAwakeBadge = badge
         badge.layer?.backgroundColor = (isWarning ? NSColor.systemRed : .systemOrange).cgColor
-        let target: CGFloat = active ? 1 : 0
-        guard animated else { badge.alphaValue = target; return }
-        NSAnimationContext.animate(0.25, CAMediaTimingFunction(name: .easeInEaseOut)) { badge.animator().alphaValue = target }
+        NSAnimationContext.animate(0.25, CAMediaTimingFunction(name: .easeInEaseOut)) { badge.animator().alphaValue = active ? 1 : 0 }
     }
 
     private func makeKeepAwakeBadge(on button: NSStatusBarButton) -> NSView {
         let d: CGFloat = 6
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         dot.layer?.cornerRadius = d / 2
         dot.alphaValue = 0
         dot.translatesAutoresizingMaskIntoConstraints = false

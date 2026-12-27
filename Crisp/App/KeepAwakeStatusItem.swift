@@ -11,11 +11,12 @@ final class KeepAwakeStatusItem: NSObject {
     override init() {
         super.init()
         let keepAwake = KeepAwakeService.shared
+        // `until` is not drawn, but a click that a policy set since launch refuses changes only that.
         cancellable = SettingsService.shared.$showKeepAwakeInMenuBar
             .combineLatest(keepAwake.$isActive, keepAwake.$until)
-            .sink { [weak self] shown, active, _ in
-                self?.update(shown: shown && !KeepAwakeService.isDisabledByPolicy, active: active)
-            }
+            .map { shown, active, _ in (shown: shown && !KeepAwakeService.isDisabledByPolicy, active: active) }
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] in self?.update(shown: $0.shown, active: $0.active) }
     }
 
     private func update(shown: Bool, active: Bool) {
@@ -31,12 +32,8 @@ final class KeepAwakeStatusItem: NSObject {
     }
 
     private func makeItem() -> NSStatusItem {
-        // Same length rule as Crisp's own item (AppDelegate.setupStatusItem).
-        let length = SystemLook.isMacOS27OrLater ? NSStatusItem.variableLength : NSStatusItem.squareLength
-        let item = NSStatusBar.system.statusItem(withLength: length)
+        let item = NSStatusItem.make(target: self, action: #selector(clicked))
         item.autosaveName = "crisp.keepAwake"
-        item.button?.target = self
-        item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         return item
     }
