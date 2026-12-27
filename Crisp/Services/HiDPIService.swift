@@ -153,41 +153,7 @@ final class HiDPIService: @unchecked Sendable {
     }
 
     private func triggerDisplayReenumeration(vendor: UInt32, product: UInt32) {
-        var iterator: io_iterator_t = 0
-        let matching = IOServiceMatching("IODisplayConnect")
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return }
-        defer { IOObjectRelease(iterator) }
-
-        // Next in the loop head, not in a defer: a defer also runs on the break below and fetched one more
-        // service that nothing released.
-        while case let service = IOIteratorNext(iterator), service != 0 {
-            defer { IOObjectRelease(service) }
-
-            guard let cfDict = IODisplayCreateInfoDictionary(service, IOOptionBits(kIODisplayOnlyPreferredName))?.takeRetainedValue() else {
-                continue
-            }
-            let dict = cfDict as NSDictionary
-
-            let serviceVendor: UInt32
-            let serviceProduct: UInt32
-
-            if let v = dict["DisplayVendorID"] as? UInt32 {
-                serviceVendor = v
-            } else if let v = dict["DisplayVendorID"] as? Int {
-                serviceVendor = UInt32(bitPattern: Int32(truncatingIfNeeded: v))
-            } else { continue }
-
-            if let p = dict["DisplayProductID"] as? UInt32 {
-                serviceProduct = p
-            } else if let p = dict["DisplayProductID"] as? Int {
-                serviceProduct = UInt32(bitPattern: Int32(truncatingIfNeeded: p))
-            } else { continue }
-
-            guard serviceVendor == vendor && serviceProduct == product else { continue }
-
-            IOServiceRequestProbe(service, 0)
-            break
-        }
+        _ = IORegistry.displayConnect(vendor: vendor, product: product) { IOServiceRequestProbe($0, 0) }
     }
 
     private func overrideDir(vendor: UInt32) -> URL {

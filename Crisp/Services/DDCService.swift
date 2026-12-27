@@ -5,9 +5,6 @@ import IOKit.i2c
 import IOKit.graphics
 import os.log
 
-@_silgen_name("CGDisplayIOServicePort")
-private func CGDisplayIOServicePort(_ display: CGDirectDisplayID) -> io_service_t
-
 /// DDC/CI over I2C: IOAVService (Apple Silicon) or IOFramebuffer (Intel). Each display has its own
 /// queue, so one blocked channel cannot stall another (docs/ddc-notes.md).
 final class DDCService: @unchecked Sendable {
@@ -77,53 +74,32 @@ final class DDCService: @unchecked Sendable {
         let externalIDs = CGHelpers.onlineDisplays().filter { CGDisplayIsBuiltin($0) == 0 }
         guard !externalIDs.isEmpty else { return ([:], []) }
 
-        let root = IORegistryGetRootEntry(kIOMainPortDefault)
-        defer { IOObjectRelease(root) }
-        var iterator: io_iterator_t = 0
-        guard IORegistryEntryCreateIterator(
-            root, kIOServicePlane,
-            IOOptionBits(kIORegistryIterateRecursively),
-            &iterator
-        ) == KERN_SUCCESS else { return ([:], []) }
-        defer { IOObjectRelease(iterator) }
-
         var ordered: [AVChannel] = []
         var identities: [DDCServiceMatcher.Identity?] = []
         var lastIdentity: DDCServiceMatcher.Identity? = nil
 
-        var entry = IOIteratorNext(iterator)
-        while entry != IO_OBJECT_NULL {
-            if let da = IORegistryEntryCreateCFProperty(
-                    entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0
-               )?.takeRetainedValue() as? [String: Any],
+        // The whole plane, not one class: a channel belongs to the identity seen last before it.
+        IORegistry.forEachService { entry in
+            if let da: [String: Any] = IORegistry.property("DisplayAttributes", of: entry),
                let pa = da["ProductAttributes"] as? [String: Any],
-                let id = Self.displayIdentity(from: pa, location: ioRegistryPath(for: entry)) {
+               let id = Self.displayIdentity(from: pa, location: IORegistry.path(of: entry)) {
                 lastIdentity = id
             }
 
             // Enumerate only; probing here can block for seconds on some monitors.
-            if ioClassName(entry) == "DCPAVServiceProxy" {
-                let location = IORegistryEntryCreateCFProperty(
-                    entry, "Location" as CFString, kCFAllocatorDefault, 0
-                )?.takeRetainedValue() as? String
+            if IORegistry.className(of: entry) == "DCPAVServiceProxy" {
+                let location: String? = IORegistry.property("Location", of: entry)
                 if location == nil || location == "External",
                    let avService = IOAVServiceCreateWithService(kCFAllocatorDefault, entry)?.takeRetainedValue() {
-                    ordered.append(AVChannel(service: avService, providerClass: parentProviderClass(of: entry)))
+                    ordered.append(AVChannel(service: avService, providerClass: providerClass(ofParentOf: entry)))
                     identities.append(lastIdentity)
                 }
             }
-
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iterator)
         }
 
         // Matching lives in `DDCServiceMatcher` (Crisp/Models).
         let displays: [(id: CGDirectDisplayID, identity: DDCServiceMatcher.Identity)] = externalIDs.map {
-            (id: $0, identity: DDCServiceMatcher.Identity(
-                vendor: CGDisplayVendorNumber($0),
-                product: CGDisplayModelNumber($0),
-                serial: CGDisplaySerialNumber($0),
-                location: channelLocation(for: $0)))
+            (id: $0, identity: DDCServiceMatcher.Identity(displayID: $0, location: channelLocation(for: $0)))
         }
         let result = DDCServiceMatcher.match(services: identities, displays: displays)
 
@@ -161,29 +137,10 @@ final class DDCService: @unchecked Sendable {
         return (result.byDisplayID.mapValues { ordered[$0] }, ordered)
     }
 
-    private func parentProviderClass(of entry: io_service_t) -> String? {
-        var parent: io_registry_entry_t = 0
-        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else { return nil }
+    private func providerClass(ofParentOf entry: io_service_t) -> String? {
+        guard let parent = Self.parent(of: entry) else { return nil }
         defer { IOObjectRelease(parent) }
-        return IORegistryEntryCreateCFProperty(
-            parent, "EPICProviderClass" as CFString, kCFAllocatorDefault, 0
-        )?.takeRetainedValue() as? String
-    }
-
-    private func ioRegistryPath(for entry: io_service_t) -> String? {
-        let path = UnsafeMutablePointer<CChar>.allocate(capacity: 1024)
-        defer { path.deallocate() }
-        guard IORegistryEntryGetPath(entry, kIOServicePlane, path) == KERN_SUCCESS else {
-            return nil
-        }
-        return String(cString: path)
-    }
-
-    private func ioClassName(_ entry: io_service_t) -> String? {
-        let buf = UnsafeMutablePointer<CChar>.allocate(capacity: 128)
-        defer { buf.deallocate() }
-        guard IOObjectGetClass(entry, buf) == KERN_SUCCESS else { return nil }
-        return String(cString: buf)
+        return IORegistry.property("EPICProviderClass", of: parent)
     }
 
     /// Cache only, cheap enough for a view body. False until a read or write has looked the channel up.
@@ -324,74 +281,32 @@ final class DDCService: @unchecked Sendable {
 
     // MARK: - Intel (x86_64) IOFramebuffer Path
 
-    /// Shared with DisplayLuminanceService. Some monitors report these as negative Int bit-patterns.
+    /// Shared with DisplayLuminanceService and DitherService.
     nonisolated static func displayIdentity(
         from productAttributes: [String: Any],
         location: String? = nil
     ) -> DDCServiceMatcher.Identity? {
-        func u32(_ value: Any?) -> UInt32? {
-            if let v = value as? UInt32 { return v }
-            if let v = value as? Int { return UInt32(bitPattern: Int32(truncatingIfNeeded: v)) }
-            if let v = value as? NSNumber { return v.uint32Value }
-            return nil
-        }
-        guard let vendor = u32(productAttributes["LegacyManufacturerID"]),
-              let product = u32(productAttributes["ProductID"]) else { return nil }
+        guard let vendor = IORegistry.uint32(productAttributes["LegacyManufacturerID"]),
+              let product = IORegistry.uint32(productAttributes["ProductID"]) else { return nil }
         return DDCServiceMatcher.Identity(vendor: vendor, product: product,
-                                          serial: u32(productAttributes["SerialNumber"]) ?? 0,
+                                          serial: IORegistry.uint32(productAttributes["SerialNumber"]) ?? 0,
                                           location: location)
     }
 
     /// Returns a retained io_service_t; the caller releases it.
     private func framebufferService(for displayID: CGDirectDisplayID) -> io_service_t? {
         if Self.isOff(displayID) { return nil }
-        // Strategy 1: Use CGDisplayIOServicePort (deprecated but functional on macOS 15)
-        let servicePort = CGDisplayIOServicePort(displayID)
-        if servicePort != MACH_PORT_NULL && servicePort != 0 {
-            var parent: io_service_t = 0
-            if IORegistryEntryGetParentEntry(servicePort, kIOServicePlane, &parent) == KERN_SUCCESS, parent != 0 {
-                return parent
-            }
-        }
+        // CGDisplayIOServicePort first: deprecated, but functional on macOS 15.
+        if let port = CGHelpers.ioServicePort(for: displayID), let parent = Self.parent(of: port) { return parent }
+        return IORegistry.displayConnect(
+            vendor: CGDisplayVendorNumber(displayID), product: CGDisplayModelNumber(displayID), Self.parent)
+    }
 
-        let vendor = CGDisplayVendorNumber(displayID)
-        let model  = CGDisplayModelNumber(displayID)
-
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IODisplayConnect"),
-            &iter
-        ) == KERN_SUCCESS else { return nil }
-        defer { IOObjectRelease(iter) }
-
-        var service = IOIteratorNext(iter)
-        while service != 0 {
-            defer { IOObjectRelease(service); service = IOIteratorNext(iter) }
-
-            guard let cfDict = IODisplayCreateInfoDictionary(
-                service,
-                IOOptionBits(kIODisplayOnlyPreferredName)
-            )?.takeRetainedValue() as? NSDictionary else { continue }
-
-            let sVendor: UInt32
-            let sModel: UInt32
-            if let v = cfDict["DisplayVendorID"] as? UInt32 { sVendor = v } else if let v = cfDict["DisplayVendorID"] as? Int {
-                sVendor = UInt32(bitPattern: Int32(truncatingIfNeeded: v))
-            } else { continue }
-
-            if let m = cfDict["DisplayProductID"] as? UInt32 { sModel = m } else if let m = cfDict["DisplayProductID"] as? Int {
-                sModel = UInt32(bitPattern: Int32(truncatingIfNeeded: m))
-            } else { continue }
-
-            guard sVendor == vendor && sModel == model else { continue }
-
-            var parent: io_service_t = 0
-            guard IORegistryEntryGetParentEntry(service, kIOServicePlane, &parent) == KERN_SUCCESS,
-                  parent != 0 else { continue }
-            return parent
-        }
-        return nil
+    /// Retained: the caller releases it.
+    private static func parent(of entry: io_registry_entry_t) -> io_registry_entry_t? {
+        var parent: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS, parent != 0 else { return nil }
+        return parent
     }
 
     // MARK: - Synchronous DDC I/O (called on a per-display queue)
