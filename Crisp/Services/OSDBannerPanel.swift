@@ -136,10 +136,9 @@ final class OSDBannerPanel: NSPanel {
         // The window is wider than the capsule and takes every click regardless of hitTest, so clickability
         // is gated here on the hover state.
         ignoresMouseEvents = !hovering
-        // AppKit draws the real slider (glass knob, bright line) only in a key window
-        // (OSDBannerView.track). Key only while the pointer is on the capsule, or every press steals the
-        // keyboard. Not on macOS 27: key changes the glass there, and the slider uses the
-        // controlActiveState override.
+        // AppKit draws the real slider (glass knob, bright line) only in a key window. Key only while the
+        // pointer is on the capsule, or every press steals the keyboard. Not on macOS 27: key changes the
+        // glass there, and the slider uses the controlActiveState override (OSDSlider).
         // Measured: see docs/osd-notes.md (Track (inactive vs. key window)).
         if hovering && !OSDBannerService.drawsMacOS27Capsule {
             // Hand the keyboard back only to the app it came from.
