@@ -320,8 +320,8 @@ final class PhysicalDisplayToggleService: ObservableObject {
             }
             let rotation = CGDisplayRotation(id)
             if rotation != state.rotation {
-                let err = SLSSetDisplayRotation(id, Int32(state.rotation))
-                Self.log.notice("display \(id, privacy: .public) turned to \(Int(rotation), privacy: .public) degrees after the disconnect, restoring \(Int(state.rotation), privacy: .public): \(err == .success ? "ok" : "failed", privacy: .public)")
+                let restored = await ResolutionService.shared.setRotation(DisplayRotation(degrees: state.rotation), on: id)
+                Self.log.notice("display \(id, privacy: .public) turned to \(Int(rotation), privacy: .public) degrees after the disconnect, restoring \(Int(state.rotation), privacy: .public): \(restored ? "ok" : "failed", privacy: .public)")
             }
             if let hdr = state.hdr, liveHDR(id) != hdr,
                let display = displayManager?.displays.first(where: { $0.displayID == id }) {
