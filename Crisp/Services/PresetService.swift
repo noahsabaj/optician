@@ -468,9 +468,8 @@ final class PresetService: ObservableObject, @unchecked Sendable {
 
     /// A display's color as the card shows it (#226): the active reference preset, else the ICC profile.
     private func color(of display: DisplayInfo) -> PresetColor? {
-        let presets = DisplayPresetService.shared.presets(for: display.displayID)
+        let (presets, active) = DisplayPresetService.shared.state(of: display.displayID)
         guard presets.isEmpty else {
-            let active = DisplayPresetService.shared.activePresetIndex(for: display.displayID)
             return presets.first { $0.index == active }.map { .referencePreset(index: $0.index, name: $0.name) }
         }
         return ColorProfileService.shared.currentProfileURL(for: display.displayID)
@@ -482,17 +481,14 @@ final class PresetService: ObservableObject, @unchecked Sendable {
         let displayID = display.displayID
         switch color {
         case .referencePreset(let index, let name):
-            let service = DisplayPresetService.shared
+            let (presets, active) = DisplayPresetService.shared.state(of: displayID)
             guard let target = PresetColor.referencePresetIndex(
-                index: index, name: name,
-                in: service.presets(for: displayID).map { ($0.index, $0.name) }
+                index: index, name: name, in: presets.map { ($0.index, $0.name) }
             ) else {
                 Self.log.info("display \(displayID): reference preset \(index) \(name, privacy: .public) is gone")
                 return
             }
-            if service.activePresetIndex(for: displayID) != target {
-                service.setActivePreset(index: target, for: displayID)
-            }
+            if active != target { DisplayPresetService.shared.setActivePreset(index: target, for: displayID) }
         case .profile(let path):
             guard ColorProfileService.shared.currentProfileURL(for: displayID)?.path != path else { return }
             if !ColorProfileService.shared.setProfile(ICCProfile(url: URL(fileURLWithPath: path)), for: displayID) {

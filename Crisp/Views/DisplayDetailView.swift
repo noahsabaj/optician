@@ -17,17 +17,11 @@ final class DisplayProfileController: ObservableObject {
     }
 
     func reload() {
-        activeProfileName = ColorProfileService.shared.currentColorSpaceName(for: display.displayID)
-        let svc = DisplayPresetService.shared
+        refreshActiveProfileName()
         // Never call MonitorPanel's KVC getters from a SwiftUI body: they can spin the run loop and crash
         // AttributeGraph mid-update. Cache a snapshot.
-        let newPresets = svc.presets(for: display.displayID)
-        let newActiveIndex = svc.activePresetIndex(for: display.displayID)
-        presets = newPresets
-        activePresetIndex = newActiveIndex
-        presetName = newActiveIndex.flatMap { idx in
-            newPresets.first(where: { $0.index == idx })?.name
-        } ?? ""
+        (presets, activePresetIndex) = DisplayPresetService.shared.state(of: display.displayID)
+        presetName = presets.first { $0.index == activePresetIndex }?.name ?? ""
     }
 
     func refreshActiveProfileName() {
