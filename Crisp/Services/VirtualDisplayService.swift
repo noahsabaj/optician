@@ -28,14 +28,11 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
         /// was always saved on and only offers 2x modes.
         var startsHiDPI: Bool?
 
-        var productID: UInt32 {
-            let bytes = id.uuid
-            return UInt32(bytes.0) << 24 | UInt32(bytes.1) << 16 | UInt32(bytes.2) << 8 | UInt32(bytes.3)
-        }
+        var productID: UInt32 { idWord(at: 0) }
+        var serialNumber: UInt32 { idWord(at: 4) }
 
-        var serialNumber: UInt32 {
-            let bytes = id.uuid
-            return UInt32(bytes.4) << 24 | UInt32(bytes.5) << 16 | UInt32(bytes.6) << 8 | UInt32(bytes.7)
+        private func idWord(at byte: Int) -> UInt32 {
+            withUnsafeBytes(of: id.uuid) { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: byte, as: UInt32.self)) }
         }
 
         var displayUUID: String {
@@ -118,7 +115,7 @@ final class VirtualDisplayService: ObservableObject, @unchecked Sendable {
             name: "", width: current.pixelWidth, height: current.pixelHeight,
             refreshRate: rate, autoCreate: false
         )
-        config.startsHiDPI = current.pixelWidth > current.width
+        config.startsHiDPI = current.isHiDPI
         await applyConfiguredResolution(displayID, config: config)
     }
 

@@ -31,8 +31,7 @@ final class MenuPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers == "," {
+        if event.isCommand(",") {
             onOpenSettings?()
             return true
         }

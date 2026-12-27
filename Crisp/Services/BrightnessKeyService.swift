@@ -196,12 +196,16 @@ final class BrightnessKeyService: @unchecked Sendable {
         // ponytail: unbounded 2s poll; tapCreate is cheap. startIfTrusted makes it feel instant.
         guard pollTimer == nil else { return }
         Self.log.notice("key tap refused (Accessibility not granted for this build?), retrying every 2 s")
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
+        pollTimer = poll(every: 2) { $0.armIfSettled() }
+    }
+
+    private func poll(every seconds: TimeInterval, _ action: @escaping @MainActor (BrightnessKeyService) -> Void) -> Timer {
+        Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] timer in
             // The timer stays out of the main-actor block below. Handing it in reads as
             // a race even though both halves run on the main run loop.
             guard let self else { timer.invalidate(); return }
             // Scheduled from the main actor, so it fires on the main run loop.
-            MainActor.assumeIsolated { self.armIfSettled() }
+            MainActor.assumeIsolated { action(self) }
         }
     }
 
@@ -236,16 +240,11 @@ final class BrightnessKeyService: @unchecked Sendable {
     private func startTrustWatchdog() {
         guard trustWatchdog == nil else { return }
         // ponytail: 0.5s poll, inside the ~1s tap timeout; AXIsProcessTrusted() is a cheap TCC lookup.
-        trustWatchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
-            // As with the poll timer, the timer stays out of the main-actor block.
-            guard let self else { timer.invalidate(); return }
-            // Scheduled from the main actor, so it fires on the main run loop.
-            MainActor.assumeIsolated {
-                guard self.eventTap != nil, !AXIsProcessTrusted() else { return }
-                Self.log.notice("Accessibility trust dropped, tearing the key tap down")
-                self.trustedSinceLaunch = false
-                self.tearDownAfterDisable()
-            }
+        trustWatchdog = poll(every: 0.5) { service in
+            guard service.eventTap != nil, !AXIsProcessTrusted() else { return }
+            Self.log.notice("Accessibility trust dropped, tearing the key tap down")
+            service.trustedSinceLaunch = false
+            service.tearDownAfterDisable()
         }
     }
 

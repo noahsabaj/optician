@@ -50,11 +50,9 @@ final class KeepAwakeService: ObservableObject {
         let end = Date().addingTimeInterval(seconds)
         until = end
         // A fire date, not an interval, so a Mac that slept past the end time turns it off at wake.
-        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+        expiry = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.setActive(false) }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        expiry = timer
+        }.startedInCommonModes()
     }
 
     /// Swaps the held assertion, the new one first so the Mac is never without one; the time limit stays.

@@ -124,12 +124,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Re-anchor the open panel when screens change: switching the main
         // display re-origins global coordinates, which would otherwise leave
         // the panel floating at a stale position.
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
+        NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            Task {
                 guard let self, self.isPanelShown, self.panel != nil else { return }
                 // A connect/disconnect fires a storm with garbage geometry: debounce and re-anchor once.
                 self.repositionWorkItem?.cancel()
@@ -149,10 +145,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             nonisolated(unsafe) let menu = note.object as? NSMenu
             Task { @MainActor in self?.trackingMenu = menu }
         }
-        NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
+        NotificationCenter.default.onMain(NSMenu.didEndTrackingNotification) { [weak self] in
+            Task {
                 // Outlast the outside-click monitor's async main-actor hop so it still sees tracking.
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 self?.trackingMenu = nil
@@ -540,10 +534,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .sink { [weak self] _ in self?.canvas.requestApply() }
             .store(in: &canvasCancellables)
         // Light/dark switch while open: re-tint rim and shadow (the hop lets effectiveAppearance settle).
-        DistributedNotificationCenter.default().addObserver(
-            forName: .systemThemeChanged, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.canvas.refreshAppearance() }
+        DistributedNotificationCenter.default().onMain(.systemThemeChanged) { [weak self] in
+            Task { self?.canvas.refreshAppearance() }
         }
         let settings = SettingsService.shared
         for setting in [settings.$showCombinedBrightness, settings.$showCombinedVolume, settings.$showVolumeSliders] {
@@ -978,10 +970,8 @@ extension AppDelegate {
     /// placed by its frame: draw it again.
     func relightWhenItemWindowMoves() {
         guard Self.itemMoveObserver == nil, let window = statusItem?.button?.window else { return }
-        Self.itemMoveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification, object: window, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshStatusItemLight() }
+        Self.itemMoveObserver = NotificationCenter.default.onMain(NSWindow.didMoveNotification, of: window) { [weak self] in
+            self?.refreshStatusItemLight()
         }
     }
 

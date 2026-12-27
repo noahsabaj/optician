@@ -9,12 +9,14 @@ final class VariableRefreshModesTests: XCTestCase {
         VRRModeRecord(id: id, width: w, height: h, freq: freq, density: density, flags: flags)
     }
 
-    /// The fixed twin carries safe|default (0x7); the flag rule picks the other member.
+    /// 681 carries safe|default (0x7).
+    private var flaggedTwins: [VRRModeRecord] {
+        [record(680, 2560, 1440, freq: 180, flags: 0x0200_0001), record(681, 2560, 1440, freq: 180, flags: 0x0200_0007)]
+    }
+
+    /// The safe|default flags mark the fixed twin; the flag rule picks the other member.
     func testDefaultFlaggedTwinIsFixed() {
-        let ids = VariableRefreshModes.variableModeIDs(from: [
-            record(680, 2560, 1440, freq: 180, flags: 0x0200_0001),
-            record(681, 2560, 1440, freq: 180, flags: 0x0200_0007)
-        ])
+        let ids = VariableRefreshModes.variableModeIDs(from: flaggedTwins)
         XCTAssertEqual(ids, [680])
     }
 
@@ -76,9 +78,7 @@ final class VariableRefreshModesTests: XCTestCase {
 
     /// Multiple pairs across rates each resolve independently.
     func testEveryRatePairResolvesIndependently() {
-        let ids = VariableRefreshModes.variableModeIDs(from: [
-            record(680, 2560, 1440, freq: 180, flags: 0x0200_0001),
-            record(681, 2560, 1440, freq: 180, flags: 0x0200_0007),
+        let ids = VariableRefreshModes.variableModeIDs(from: flaggedTwins + [
             record(727, 2560, 1440, freq: 60, density: 2.0),
             record(728, 2560, 1440, freq: 60, density: 2.0)
         ])
@@ -98,10 +98,7 @@ final class VariableRefreshModesTests: XCTestCase {
 
     /// WindowServer's answer beats the safe|default flag rule too.
     func testWindowServerAnswerBeatsFlagRule() {
-        let ids = VariableRefreshModes.variableModeIDs(from: [
-            record(680, 2560, 1440, freq: 180, flags: 0x0200_0001),
-            record(681, 2560, 1440, freq: 180, flags: 0x0200_0007)
-        ], isVRR: { $0 == 681 })
+        let ids = VariableRefreshModes.variableModeIDs(from: flaggedTwins, isVRR: { $0 == 681 })
         XCTAssertEqual(ids, [681])
     }
 

@@ -58,9 +58,8 @@ final class BrightnessAnimator: @unchecked Sendable {
         reportedTargetValue = reportedTarget ?? to
         stepHandler = handler
 
-        // .common mode keeps the timer firing during event tracking (menu panel
-        // open, scrolling); in .default mode it stalls and the fade looks ~10fps.
-        let t = Timer(timeInterval: duration / Double(totalSteps), repeats: true) { [weak self] t in
+        // In the default mode it stalls during event tracking and the fade looks ~10fps.
+        timer = Timer(timeInterval: duration / Double(totalSteps), repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
             self.currentStep += 1
             let progress = Double(self.currentStep) / Double(self.totalSteps)
@@ -74,9 +73,7 @@ final class BrightnessAnimator: @unchecked Sendable {
             // The last step passes the exact target, avoiding float drift.
             self.stepHandler?(isLast ? self.targetValue : value, isLast)
             if isLast { self.stepHandler = nil }
-        }
-        timer = t
-        RunLoop.main.add(t, forMode: .common)
+        }.startedInCommonModes()
     }
 }
 

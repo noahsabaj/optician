@@ -136,12 +136,7 @@ final class DisplayModeController: ObservableObject {
             }
             return group.modes.contains { $0.id == currentMode?.id }
         }
-        .sorted { lhs, rhs in
-            if lhs.width != rhs.width { return lhs.width > rhs.width }
-            if lhs.height != rhs.height { return lhs.height > rhs.height }
-            if lhs.isHiDPI != rhs.isHiDPI { return lhs.isHiDPI }
-            return false
-        }
+        .sorted { ($0.width, $0.height, $0.isHiDPI ? 1 : 0) > ($1.width, $1.height, $1.isHiDPI ? 1 : 0) }
     }
 
     var currentGroup: ResolutionGroup? {
@@ -357,10 +352,14 @@ final class DisplayModeController: ObservableObject {
         return Double(idx)
     }
 
-    func looksLikeLabel(_ modes: [DisplayMode], at index: Double) -> String {
+    /// The mode at a position of the slider's thumb.
+    private func stop(_ index: Double, of modes: [DisplayMode]) -> DisplayMode? {
         let i = Int(index.rounded())
-        guard modes.indices.contains(i) else { return "" }
-        let m = modes[i]
+        return modes.indices.contains(i) ? modes[i] : nil
+    }
+
+    func looksLikeLabel(_ modes: [DisplayMode], at index: Double) -> String {
+        guard let m = stop(index, of: modes) else { return "" }
         // Magnification vs native; the 2x Retina point (half native) is 200%.
         let (nativeW, _) = display.nativeResolution
         guard nativeW > 0, m.width > 0 else { return "\(m.width) × \(m.height)" }
@@ -369,9 +368,7 @@ final class DisplayModeController: ObservableObject {
     }
 
     func applySmooth(_ modes: [DisplayMode], at index: Double) {
-        let i = Int(index.rounded())
-        guard modes.indices.contains(i) else { return }
-        let target = modes[i]
+        guard let target = stop(index, of: modes) else { return }
         // Already rendering this synthetic size? The id guard below misses it: while mirrored, currentMode
         // carries the virtual display's positive id.
         if target.id < 0, let cur = currentMode,

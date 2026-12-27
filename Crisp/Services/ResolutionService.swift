@@ -20,11 +20,20 @@ final class ResolutionService: @unchecked Sendable {
 
     /// Held by attributes, not ioDisplayModeID, which macOS reassigns when the mode list rebuilds. See
     /// docs/display-notes.md (ResolutionService).
-    private struct SavedMode: Equatable {
+    private struct SavedMode {
         let width: Int
         let height: Int
         let refresh: Double
         let hidpi: Bool
+
+        init(_ mode: DisplayMode) {
+            (width, height, refresh, hidpi) = (mode.width, mode.height, mode.refreshRate, mode.isHiDPI)
+        }
+
+        func matches(_ mode: DisplayMode) -> Bool {
+            mode.width == width && mode.height == height && mode.isHiDPI == hidpi
+                && ResolutionService.refreshMatches(mode.refreshRate, refresh)
+        }
     }
 
     /// Each active display's mode as the screens went to sleep, keyed by uuid; replaced
@@ -37,9 +46,8 @@ final class ResolutionService: @unchecked Sendable {
         // snapshot is taken.
         for displayID in CGHelpers.onlineDisplays() {
             guard let key = CGHelpers.uuidString(for: displayID),
-                  let mode = CGDisplayCopyDisplayMode(displayID) else { continue }
-            snapshot[key] = SavedMode(width: mode.width, height: mode.height,
-                                      refresh: mode.refreshRate, hidpi: mode.pixelWidth > mode.width)
+                  let mode = DisplayMode.currentMode(for: displayID, findingVariable: false) else { continue }
+            snapshot[key] = SavedMode(mode)
         }
         sleepModes = snapshot
         Self.log.notice("screens asleep: remembered \(snapshot.count, privacy: .public) display mode(s)")
@@ -47,7 +55,7 @@ final class ResolutionService: @unchecked Sendable {
 
     /// Match within 1 Hz (macOS reports fractional rates like 59.97 for a stored 60); 0 means
     /// "display default" and matches anything.
-    static func refreshMatches(_ a: Double, _ b: Double) -> Bool {
+    nonisolated static func refreshMatches(_ a: Double, _ b: Double) -> Bool {
         if a == 0 || b == 0 { return true }
         return abs(a - b) < 1.0
     }
@@ -66,21 +74,13 @@ final class ResolutionService: @unchecked Sendable {
         // see the old set again.
         guard Set(snapshot.keys) == Set(CGHelpers.onlineDisplays().compactMap(CGHelpers.uuidString(for:))) else { return nil }
 
-        if let cur = CGDisplayCopyDisplayMode(displayID),
-           cur.width == saved.width, cur.height == saved.height,
-           (cur.pixelWidth > cur.width) == saved.hidpi,
-           Self.refreshMatches(cur.refreshRate, saved.refresh) {
-            return nil
-        }
+        if let current = DisplayMode.currentMode(for: displayID, findingVariable: false), saved.matches(current) { return nil }
 
         // Mirror targets can't take CGConfigureDisplayWithDisplayMode; apply to the source
         // instead, same as setDisplayMode. See docs/display-notes.md (ResolutionService).
         let (targetID, _) = resolvedTargetDisplayID(for: displayID)
 
-        guard let mode = DisplayMode.availableModes(for: targetID).first(where: {
-            $0.width == saved.width && $0.height == saved.height && $0.isHiDPI == saved.hidpi &&
-                Self.refreshMatches($0.refreshRate, saved.refresh)
-        }) else { return nil }
+        guard let mode = DisplayMode.availableModes(for: targetID).first(where: saved.matches) else { return nil }
 
         let now = CGDisplayCopyDisplayMode(displayID)
         Self.log.notice("display \(displayID, privacy: .public): came back from sleep on \(now?.width ?? 0, privacy: .public)x\(now?.height ?? 0, privacy: .public), restoring the pre-sleep \(saved.width, privacy: .public)x\(saved.height, privacy: .public) @\(Int(saved.refresh), privacy: .public)")
@@ -135,8 +135,7 @@ final class ResolutionService: @unchecked Sendable {
     /// A mode set after wake is the one to keep: the later wake passes must not put the pre-sleep mode back.
     private func rememberForWake(_ mode: DisplayMode, on displayID: CGDirectDisplayID) {
         guard let key = CGHelpers.uuidString(for: displayID), sleepModes?[key] != nil else { return }
-        sleepModes?[key] = SavedMode(width: mode.width, height: mode.height,
-                                     refresh: mode.refreshRate, hidpi: mode.isHiDPI)
+        sleepModes?[key] = SavedMode(mode)
     }
 
     private func applyDisplayMode(_ mode: DisplayMode, for displayID: CGDirectDisplayID) async -> Bool {
@@ -211,7 +210,7 @@ final class ResolutionService: @unchecked Sendable {
         let exact = rawModes.first(where: {
             $0.width == mode.width &&
             $0.height == mode.height &&
-            ($0.pixelWidth > $0.width) == mode.isHiDPI &&
+            $0.isHiDPI == mode.isHiDPI &&
             $0.isUsableForDesktopGUI()
         })
         if let m = exact { return m }

@@ -188,8 +188,7 @@ private final class AdvancedSettingsWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers == "w" {
+        if event.isCommand("w") {
             performClose(nil)
             return true
         }

@@ -47,13 +47,9 @@ struct DisplayMode: Identifiable, Equatable {
         modes += records.filter { $0.isHiddenHiDPI(knownIDs: knownIDs, nativeAspect: nativeAR) }
             .map { DisplayMode($0, variableIDs: variableIDs) }
 
-        return modes.sorted { lhs, rhs in
-            if lhs.width != rhs.width { return lhs.width > rhs.width }
-            if lhs.height != rhs.height { return lhs.height > rhs.height }
-            if lhs.refreshRate != rhs.refreshRate { return lhs.refreshRate > rhs.refreshRate }
-            if lhs.isVariableRefresh != rhs.isVariableRefresh { return lhs.isVariableRefresh }
-            if lhs.isHiDPI != rhs.isHiDPI { return lhs.isHiDPI }
-            return false
+        return modes.sorted {
+            ($0.width, $0.height, $0.refreshRate, $0.isVariableRefresh ? 1 : 0, $0.isHiDPI ? 1 : 0)
+                > ($1.width, $1.height, $1.refreshRate, $1.isVariableRefresh ? 1 : 0, $1.isHiDPI ? 1 : 0)
         }
     }
 
@@ -91,11 +87,15 @@ struct DisplayMode: Identifiable, Equatable {
     }
 }
 
+extension CGDisplayMode {
+    var isHiDPI: Bool { pixelWidth > width }
+}
+
 private extension DisplayMode {
     init(_ mode: CGDisplayMode, variableIDs: Set<Int32>) {
         self.init(id: mode.ioDisplayModeID, width: mode.width, height: mode.height,
                   pixelWidth: mode.pixelWidth, pixelHeight: mode.pixelHeight, refreshRate: mode.refreshRate,
-                  isHiDPI: mode.pixelWidth > mode.width, isVariableRefresh: variableIDs.contains(mode.ioDisplayModeID))
+                  isHiDPI: mode.isHiDPI, isVariableRefresh: variableIDs.contains(mode.ioDisplayModeID))
     }
 
     init(_ record: VRRModeRecord, variableIDs: Set<Int32>) {

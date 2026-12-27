@@ -831,10 +831,8 @@ final class OSDGlassRamp: NSObject {
     }
 
     func start() {
-        let timer = Timer(timeInterval: 1.0 / 120, target: self, selector: #selector(step),
-                          userInfo: nil, repeats: true)
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        timer = Timer(timeInterval: 1.0 / 120, target: self, selector: #selector(step), userInfo: nil, repeats: true)
+            .startedInCommonModes()
         step()
     }
 

@@ -368,7 +368,6 @@ struct AdvancedDisplaysTab: View {
 private struct DisplayPicture: View {
     @ObservedObject var display: DisplayInfo
     let isSelected: Bool
-    @State private var wallpaper: NSImage?
 
     private var size: CGSize {
         let aspect = display.bounds.height > 0 ? display.bounds.width / display.bounds.height : 16.0 / 9
@@ -385,13 +384,7 @@ private struct DisplayPicture: View {
         let size = size
         VStack(spacing: 6) {
             VStack(spacing: 0) {
-                Group {
-                    if let wallpaper {
-                        Image(nsImage: wallpaper).resizable().scaledToFill()
-                    } else {
-                        Color(nsColor: .controlBackgroundColor)
-                    }
-                }
+                DesktopPicture(displayID: display.displayID) { Color(nsColor: .controlBackgroundColor) }
                 .frame(width: size.width, height: size.height)
                 .clipShape(RoundedRectangle(cornerRadius: 2))
                 .padding(display.isBuiltin ? 3 : 4)
@@ -420,7 +413,6 @@ private struct DisplayPicture: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(display.name)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .task(id: display.displayID) { wallpaper = await DesktopWallpaper.image(for: display.displayID) }
     }
 }
 

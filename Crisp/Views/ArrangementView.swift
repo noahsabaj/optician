@@ -286,20 +286,12 @@ struct DisplayThumbnailView: View {
     let display: DisplayInfo
     let isDragged: Bool
 
-    @State private var wallpaper: NSImage?
-
     var body: some View {
         // Color.clear adopts the parent's frame, so the aspect-fill wallpaper clips to it instead of bleeding
         // into the neighbor.
         Color.clear
         .overlay {
-            if let wallpaper {
-                Image(nsImage: wallpaper)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Rectangle().fill(fallbackFill)
-            }
+            DesktopPicture(displayID: display.displayID) { Rectangle().fill(fallbackFill) }
         }
         .overlay(alignment: .top) {
             if display.isMain {
@@ -320,9 +312,6 @@ struct DisplayThumbnailView: View {
         .shadow(color: .black.opacity(isDragged ? 0.28 : 0.18),
                 radius: isDragged ? 5 : 3, x: 0, y: isDragged ? 2 : 1)
         .animation(.spring(response: 0.2, dampingFraction: 0.8), value: isDragged)
-        .task(id: display.displayID) {
-            wallpaper = await DesktopWallpaper.image(for: display.displayID)
-        }
     }
 
     private var fallbackFill: AnyShapeStyle {
@@ -335,6 +324,24 @@ struct DisplayThumbnailView: View {
 }
 
 // MARK: - Desktop Wallpaper
+
+/// A display's wallpaper, filling its frame; `placeholder` until it is read.
+struct DesktopPicture<Placeholder: View>: View {
+    let displayID: CGDirectDisplayID
+    @ViewBuilder let placeholder: Placeholder
+    @State private var wallpaper: NSImage?
+
+    var body: some View {
+        ZStack {
+            if let wallpaper {
+                Image(nsImage: wallpaper).resizable().scaledToFill()
+            } else {
+                placeholder
+            }
+        }
+        .task(id: displayID) { wallpaper = await DesktopWallpaper.image(for: displayID) }
+    }
+}
 
 /// Downsampled wallpaper thumbnail, cached per wallpaper file: display IDs are reused, and each virtual
 /// display gets a new one.

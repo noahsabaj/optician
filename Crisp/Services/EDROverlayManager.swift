@@ -105,11 +105,9 @@ final class EDROverlayManager {
         let overlay = Overlay(window: window, layer: metalLayer)
         overlays[displayID] = overlay
 
-        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+        overlay.timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.render(for: displayID) }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        overlay.timer = timer
+        }.startedInCommonModes()
 
         // Anti-flash fallback: reveal after a beat in case the first frame's completion handler is slow.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in

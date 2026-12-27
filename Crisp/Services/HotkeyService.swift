@@ -163,14 +163,12 @@ final class HotkeyService {
         action()
         stopRepeat()
         let deadline = Date().addingTimeInterval(Self.repeatCeiling)
-        let timer = Timer(fire: Date().addingTimeInterval(NSEvent.keyRepeatDelay),
-                          interval: NSEvent.keyRepeatInterval,
-                          repeats: true) { timer in
+        repeatTimer = Timer(fire: Date().addingTimeInterval(NSEvent.keyRepeatDelay),
+                            interval: NSEvent.keyRepeatInterval,
+                            repeats: true) { timer in
             guard Date() < deadline else { timer.invalidate(); return }
             MainActor.assumeIsolated { action() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        repeatTimer = timer
+        }.startedInCommonModes()
     }
 
     private func stopRepeat() {

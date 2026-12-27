@@ -96,12 +96,8 @@ class DisplayManager: ObservableObject {
         setupReconfigCallback()
         // The CG callback fires before NSScreen.screens has a new display, so DisplayInfo.init can miss its
         // name; this notification is the first moment the screen list is current.
-        _ = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshDisplayNames() }
+        NotificationCenter.default.onMain(NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            Task { self?.refreshDisplayNames() }
         }
     }
 
@@ -272,8 +268,10 @@ class DisplayManager: ObservableObject {
         let model = "\(vendor)-\(product)"
         guard !Self.hiDPIAutoSeen.contains(model) else { return }
         guard !display.availableModes.isEmpty else { return }
-        guard !HiDPIService.shared.isHiDPIEnabled(vendor: vendor, product: product),
-              Self.lacksHiDPIModes(display) else {
+        func needsHiDPI() -> Bool {
+            !HiDPIService.shared.isHiDPIEnabled(vendor: vendor, product: product) && Self.lacksHiDPIModes(display)
+        }
+        guard needsHiDPI() else {
             Self.markHiDPIAutoSeen(model)
             return
         }
@@ -285,8 +283,7 @@ class DisplayManager: ObservableObject {
               CGDisplayIsOnline(display.displayID) != 0 else { return }
         await display.loadDetails()
         Self.markHiDPIAutoSeen(model)
-        guard !HiDPIService.shared.isHiDPIEnabled(vendor: vendor, product: product),
-              Self.lacksHiDPIModes(display) else { return }
+        guard needsHiDPI() else { return }
 
         // Installs the dense smooth-scaling ladder directly (not just coarse HiDPI), since the
         // admin prompt is the one interruption. Panel-space dims: the plist is rotation-blind.

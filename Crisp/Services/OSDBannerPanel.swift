@@ -24,9 +24,8 @@ final class OSDBannerPanel: NSPanel {
     private func growCapsule() {
         growTimer?.invalidate()
         growBegin = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 120, target: self, selector: #selector(growStep), userInfo: nil, repeats: true)
-        RunLoop.main.add(timer, forMode: .common)
-        growTimer = timer
+        growTimer = Timer(timeInterval: 1.0 / 120, target: self, selector: #selector(growStep), userInfo: nil, repeats: true)
+            .startedInCommonModes()
         growStep()
     }
 
@@ -367,23 +366,21 @@ final class OSDBevelView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         guard let layer else { return }
-        let clear = NSColor.clear.cgColor
-        // Bright on the top and bottom only, added on rather than blended.
-        let edgeStop = OSDBannerService.rimEdgeShare
-        let colour = OSDBannerService.rimEdgeColor.cgColor
-        edges.colors = [clear, colour, colour, clear]
-        edges.locations = [0, NSNumber(value: edgeStop), NSNumber(value: 1 - edgeStop), 1]
-        edges.startPoint = CGPoint(x: 0, y: 0.5)
-        edges.endPoint = CGPoint(x: 1, y: 0.5)
-        edges.compositingFilter = "plusL"
-        // A short inner glow, added on over the capsule, not the ring.
-        inner.colors = [OSDBannerService.rimGlowColor.cgColor, clear,
-                        clear, OSDBannerService.rimGlowColor.cgColor]
-        let glow = OSDBannerService.rimGlowShare
-        inner.locations = [0, NSNumber(value: glow), NSNumber(value: 1 - glow), 1]
-        inner.startPoint = CGPoint(x: 0.5, y: 0)
-        inner.endPoint = CGPoint(x: 0.5, y: 1)
-        inner.compositingFilter = "plusL"
+        /// `outer` at both ends and `middle` between, added on rather than blended.
+        func paint(_ gradient: CAGradientLayer, _ outer: NSColor, _ middle: NSColor, ends: Double,
+                   from start: CGPoint, to end: CGPoint) {
+            gradient.colors = [outer, middle, middle, outer].map(\.cgColor)
+            gradient.locations = [0, ends, 1 - ends, 1].map { NSNumber(value: $0) }
+            gradient.startPoint = start
+            gradient.endPoint = end
+            gradient.compositingFilter = "plusL"
+        }
+        // Bright on the top and bottom only.
+        paint(edges, .clear, OSDBannerService.rimEdgeColor, ends: OSDBannerService.rimEdgeShare,
+              from: CGPoint(x: 0, y: 0.5), to: CGPoint(x: 1, y: 0.5))
+        // A short inner glow, over the capsule, not the ring.
+        paint(inner, OSDBannerService.rimGlowColor, .clear, ends: OSDBannerService.rimGlowShare,
+              from: CGPoint(x: 0.5, y: 0), to: CGPoint(x: 0.5, y: 1))
         innerMask.cornerRadius = OSDBannerService.cornerRadius
         innerMask.cornerCurve = .continuous
         innerMask.backgroundColor = NSColor.white.cgColor
