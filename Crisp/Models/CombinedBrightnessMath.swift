@@ -9,6 +9,21 @@ enum CombinedBrightnessMath {
     /// Must stay aligned with BrightnessService's DDC + gamma blend boundary.
     static let externalGammaBlendThreshold = 15.0
 
+    static func validAdjustment(_ value: Double) -> Double {
+        value.isFinite
+            ? min(builtinAdjustmentRange.upperBound, max(builtinAdjustmentRange.lowerBound, value)) : defaultBuiltinAdjustment
+    }
+
+    /// nil for a rating that can't scale anything.
+    private static func usable(_ nits: Double?) -> Double? {
+        nits.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
+
+    /// The level whose square is the luminance fraction: what a gamma factor gives, and about what macOS's slider does.
+    private static func rootLevel(forLuminanceFraction fraction: Double, of top: Double = 100.0) -> Double {
+        sqrt(min(1.0, max(0.0, fraction))) * top
+    }
+
     static func targetNits(combined: Double, referenceMaxNits: Double) -> Double {
         guard combined.isFinite, referenceMaxNits.isFinite, referenceMaxNits > 0 else { return 0 }
         return min(100.0, max(0.0, combined)) / 100.0 * referenceMaxNits
@@ -24,8 +39,7 @@ enum CombinedBrightnessMath {
         // Combined 0...100% stays in the SDR range even when Extra Brightness raises
         // display.maxBrightness; the boost region is the display's own slider.
         let sdrMax = min(maxBrightness, 100.0)
-        guard let displayMaxNits, displayMaxNits.isFinite, displayMaxNits > 0,
-              let referenceMaxNits, referenceMaxNits.isFinite, referenceMaxNits > 0 else {
+        guard let displayMaxNits = usable(displayMaxNits), let referenceMaxNits = usable(referenceMaxNits) else {
             return min(sdrMax, max(0.0, combined / 100.0 * sdrMax))
         }
         let fraction = targetNits(combined: combined, referenceMaxNits: referenceMaxNits)
@@ -43,8 +57,7 @@ enum CombinedBrightnessMath {
         guard brightness.isFinite, maxBrightness.isFinite, maxBrightness > 0 else { return 0 }
         let sdrMax = min(maxBrightness, 100.0)
         let clampedBrightness = min(sdrMax, max(0.0, brightness))
-        guard let displayMaxNits, displayMaxNits.isFinite, displayMaxNits > 0,
-              let referenceMaxNits, referenceMaxNits.isFinite, referenceMaxNits > 0 else {
+        guard let displayMaxNits = usable(displayMaxNits), let referenceMaxNits = usable(referenceMaxNits) else {
             return min(100.0, max(0.0, clampedBrightness / sdrMax * 100.0))
         }
         let fraction = externalLuminanceFraction(forBrightness: clampedBrightness)
@@ -64,15 +77,11 @@ enum CombinedBrightnessMath {
     ) -> Double {
         guard maxBrightness.isFinite, maxBrightness > 0 else { return 0 }
         let sdrMax = min(maxBrightness, 100.0)
-        if let displayMaxNits, displayMaxNits.isFinite, displayMaxNits > 0,
-           let referenceMaxNits, referenceMaxNits.isFinite, referenceMaxNits > 0 {
+        if let displayMaxNits = usable(displayMaxNits), let referenceMaxNits = usable(referenceMaxNits) {
             let fraction = targetNits(combined: combined, referenceMaxNits: referenceMaxNits) / displayMaxNits
-            let percent = sqrt(min(1.0, max(0.0, fraction))) * 100.0
-            return min(sdrMax, max(0.0, percent))
+            return min(sdrMax, rootLevel(forLuminanceFraction: fraction))
         }
-        let proportional = combined.isFinite ? combined / 100.0 : 0
-        let percent = sqrt(min(1.0, max(0.0, proportional))) * sdrMax
-        return min(sdrMax, max(0.0, percent))
+        return rootLevel(forLuminanceFraction: combined.isFinite ? combined / 100.0 : 0, of: sdrMax)
     }
 
     /// Forced-software counterpart of `controlValue`: percent back to the combined scale through
@@ -84,8 +93,7 @@ enum CombinedBrightnessMath {
     ) -> Double {
         guard brightness.isFinite else { return 0 }
         let factor = min(1.0, max(0.0, brightness / 100.0))
-        guard let displayMaxNits, displayMaxNits.isFinite, displayMaxNits > 0,
-              let referenceMaxNits, referenceMaxNits.isFinite, referenceMaxNits > 0 else {
+        guard let displayMaxNits = usable(displayMaxNits), let referenceMaxNits = usable(referenceMaxNits) else {
             return factor * factor * 100.0
         }
         let nits = factor * factor * displayMaxNits
@@ -101,10 +109,7 @@ enum CombinedBrightnessMath {
         adjustment: Double
     ) -> Double {
         guard builtinMaxNits.isFinite, builtinMaxNits > 0 else { return 0 }
-        let safeAdjustment = adjustment.isFinite
-            ? min(builtinAdjustmentRange.upperBound, max(builtinAdjustmentRange.lowerBound, adjustment))
-            : defaultBuiltinAdjustment
-        let nits = targetNits(combined: combined, referenceMaxNits: referenceMaxNits) * safeAdjustment
+        let nits = targetNits(combined: combined, referenceMaxNits: referenceMaxNits) * validAdjustment(adjustment)
         return min(1.0, max(0.0, nits / builtinMaxNits))
     }
 
@@ -112,8 +117,7 @@ enum CombinedBrightnessMath {
     /// previews and key handoffs while DisplayServicesSetLinearBrightness still fades, so callers
     /// in 0...200 space never step from a raw 0...1 target.
     static func estimatedBuiltinPercent(forLinear linear: Double) -> Double {
-        guard linear.isFinite else { return 0 }
-        return sqrt(min(1.0, max(0.0, linear))) * 100.0
+        linear.isFinite ? rootLevel(forLuminanceFraction: linear) : 0
     }
 
     static func externalBrightnessMatchingBuiltin(
@@ -125,14 +129,10 @@ enum CombinedBrightnessMath {
     ) -> Double {
         guard builtinLinear.isFinite, builtinMaxNits.isFinite, builtinMaxNits > 0,
               externalMaxNits.isFinite, externalMaxNits > 0 else { return 0 }
-        let safeAdjustment = builtinAdjustment.isFinite
-            ? min(builtinAdjustmentRange.upperBound,
-                  max(builtinAdjustmentRange.lowerBound, builtinAdjustment))
-            : defaultBuiltinAdjustment
-        let externalNits = builtinLinear * builtinMaxNits / safeAdjustment
+        let externalNits = builtinLinear * builtinMaxNits / validAdjustment(builtinAdjustment)
         let fraction = externalNits / externalMaxNits
-        guard !softwareRoute else { return sqrt(min(1.0, max(0.0, fraction))) * 100.0 }
-        return externalBrightness(forLuminanceFraction: fraction)
+        return softwareRoute
+            ? rootLevel(forLuminanceFraction: fraction) : externalBrightness(forLuminanceFraction: fraction)
     }
 
     /// Below 15% Crisp layers gamma dimming on DDC backlight dimming. The factors multiply, so
@@ -180,9 +180,7 @@ extension CombinedBrightnessMath {
         matchByLuminance: Bool
     ) -> Double? {
         guard matchByLuminance else { return nil }
-        let values = referenceDisplays(in: states)
-            .compactMap(\.nominalMaxNits)
-            .filter { $0.isFinite && $0 > 0 }
+        let values = referenceDisplays(in: states).compactMap { usable($0.nominalMaxNits) }
         guard !values.isEmpty else { return nil }
         return values.reduce(0, +) / Double(values.count)
     }
@@ -265,8 +263,7 @@ extension CombinedBrightnessMath {
             if matchByLuminance,
                supportsBuiltinLinear,
                let ref = referenceMaxNits,
-               let builtinNits = state.nominalMaxNits,
-               builtinNits.isFinite, builtinNits > 0 {
+               let builtinNits = usable(state.nominalMaxNits) {
                 return .builtinLinear(builtinLinearTarget(
                     combined: combined,
                     referenceMaxNits: ref,
