@@ -8,15 +8,14 @@ import os.log
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let log = Logger("app")
-    private var wakeObservers: [NSObjectProtocol] = []
     private var wakeTask: Task<Void, Never>?
     /// Set by didWake only: the True Tone re-assert is for a full wake, where the external is
     /// still training its link when macOS computes True Tone (#131).
     private var fullWakePending = false
-    private var screenObserver: NSObjectProtocol?
     private var repositionWorkItem: DispatchWorkItem?
     private var clickMonitor: Any?
     private var clickInterceptor: Any?
+    /// A SwiftUI Menu (a row's ⋯) opens outside the panel, so a click on it reads as an outside click.
     private var trackingMenu: NSMenu?
 
     // Declared above `displayManager`: DisplayManager() reads persisted keys at init, so this
@@ -36,8 +35,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// click-through, so isVisible stays true.
     private var isPanelShown = false
     private var externalStatePollTask: Task<Void, Never>?
-
-    var onWake: (() -> Void)?
 
     /// One-time migration of legacy `fd.*` UserDefaults keys into the `crisp.*`
     /// namespace, idempotent via a sentinel flag so existing installs keep their
@@ -111,38 +108,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DitherService.shared.reapply()
 
         // Record every display's mode as screens go down, so wake passes restore only what macOS moved.
-        // A display idle timeout posts screensDidSleep with no system sleep.
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name,
-                object: nil,
-                queue: .main
-            ) { _ in
-                MainActor.assumeIsolated { ResolutionService.shared.snapshotModesForSleep() }
-            })
+        for name in NSWorkspace.sleepNotifications {
+            NSWorkspace.shared.notificationCenter.onMain(name) { ResolutionService.shared.snapshotModesForSleep() }
         }
 
-        // screensDidWake counts as much as didWake: an idle timeout resets the transfer table (#82).
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            wakeObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    if name == NSWorkspace.didWakeNotification { self?.fullWakePending = true }
-                    self?.onWake?()
-                }
-            })
+        // An idle timeout resets the transfer table too (#82).
+        for name in NSWorkspace.wakeNotifications {
+            NSWorkspace.shared.notificationCenter.onMain(name) { [weak self] in
+                if name == NSWorkspace.didWakeNotification { self?.fullWakePending = true }
+                self?.startWakePasses()
+            }
         }
 
-        setupStartupBehavior()
         setupStatusItem()
 
         // Re-anchor the open panel when screens change: switching the main
         // display re-origins global coordinates, which would otherwise leave
         // the panel floating at a stale position.
-        screenObserver = NotificationCenter.default.addObserver(
+        NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
@@ -160,16 +143,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        // A SwiftUI Menu opens an AppKit menu outside the panel: suppress dismissal while any menu tracks.
         NotificationCenter.default.addObserver(
             forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
         ) { [weak self] note in
             // Main-queue post the compiler can't see, so the hop below reads as a race.
             nonisolated(unsafe) let menu = note.object as? NSMenu
-            Task { @MainActor in
-                PanelOpenGuard.isMenuTracking = true
-                self?.trackingMenu = menu
-            }
+            Task { @MainActor in self?.trackingMenu = menu }
         }
         NotificationCenter.default.addObserver(
             forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
@@ -177,7 +156,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Task { @MainActor in
                 // Outlast the outside-click monitor's async main-actor hop so it still sees tracking.
                 try? await Task.sleep(nanoseconds: 150_000_000)
-                PanelOpenGuard.isMenuTracking = false
                 self?.trackingMenu = nil
             }
         }
@@ -205,7 +183,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
            Date().timeIntervalSince(last) < 3 { return }
         CoreBrightnessService.shared.refresh()
         let autoBrightnessOn = AutoBrightnessService.shared.isEnabled
-        for display in visibleDisplays() {
+        for display in displayManager.displays.physical {
             // Skip any display something else is actively driving (#12 follow-up).
             if display.isBuiltin || autoBrightnessOn { continue }
             Task { await BrightnessService.shared.refreshBrightness(for: display) }
@@ -218,9 +196,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controlServer.stop()
-        for obs in wakeObservers {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-        }
         BrightnessKeyRemap.shared.stop()
         BrightnessKeyService.shared.stop()
         BrightnessBoostService.shared.prepareForTermination()
@@ -228,43 +203,41 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         VirtualDisplayService.shared.destroyAll()
     }
 
-    // MARK: - Startup behavior
+    // MARK: - Wake
 
-    private func setupStartupBehavior() {
-        onWake = { [weak self] in
-            guard let self, self.wakeTask == nil else { return }
-            let dm = self.displayManager
-            self.wakeTask = Task { @MainActor [weak self] in
-                defer {
-                    self?.wakeTask = nil
-                    self?.fullWakePending = false
-                }
-                // WindowServer needs 2 s to stabilize after wake.
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                dm.refreshDisplays()
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                // WindowServer keeps settling after wake: ICC restore and link retraining can clobber a fresh
-                // transfer table (#25). Three passes, increasing delays.
-                for delay: UInt64 in [0, 4_000_000_000, 8_000_000_000] {
-                    try? await Task.sleep(nanoseconds: delay)
-                    for display in dm.displays {
-                        BrightnessService.shared.reapplySoftwareBrightnessIfNeeded(for: display)
-                        GammaService.shared.reapplyIfNeeded(for: display)
-                        DisplayColorModeService.shared.restoreAfterWakeIfNeeded(for: display)
-                    }
-                    DitherService.shared.reapply()
-                    // Once per wake, at the first pass that lists an external: toggle True Tone so
-                    // macOS recomputes it (#131).
-                    if self?.fullWakePending == true, dm.displays.contains(where: { !$0.isBuiltin }) {
-                        self?.fullWakePending = false
-                        if CoreBrightnessService.shared.reassertTrueTone() {
-                            Self.log.notice("True Tone re-asserted after wake with an external display back (issue #131)")
-                        }
-                    }
-                }
-                BrightnessBoostService.shared.reapplyAll()
-                self?.renewPanelSurface()
+    private func startWakePasses() {
+        guard wakeTask == nil else { return }
+        let dm = displayManager
+        wakeTask = Task { @MainActor [weak self] in
+            defer {
+                self?.wakeTask = nil
+                self?.fullWakePending = false
             }
+            // WindowServer needs 2 s to stabilize after wake.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            dm.refreshDisplays()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            // WindowServer keeps settling after wake: ICC restore and link retraining can clobber a fresh
+            // transfer table (#25). Three passes, increasing delays.
+            for delay: UInt64 in [0, 4_000_000_000, 8_000_000_000] {
+                try? await Task.sleep(nanoseconds: delay)
+                for display in dm.displays {
+                    BrightnessService.shared.reapplySoftwareBrightnessIfNeeded(for: display)
+                    GammaService.shared.reapplyIfNeeded(for: display)
+                    DisplayColorModeService.shared.restoreAfterWakeIfNeeded(for: display)
+                }
+                DitherService.shared.reapply()
+                // Once per wake, at the first pass that lists an external: toggle True Tone so
+                // macOS recomputes it (#131).
+                if self?.fullWakePending == true, dm.displays.contains(where: { !$0.isBuiltin }) {
+                    self?.fullWakePending = false
+                    if CoreBrightnessService.shared.reassertTrueTone() {
+                        Self.log.notice("True Tone re-asserted after wake with an external display back (issue #131)")
+                    }
+                }
+            }
+            BrightnessBoostService.shared.reapplyAll()
+            self?.renewPanelSurface()
         }
     }
 
@@ -333,7 +306,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keepAwakeItem = KeepAwakeStatusItem()
     }
 
-    private var isWarmed = false
     private var hasShownOnce = false
 
     private let canvas = PanelCanvas()
@@ -342,10 +314,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var blocksSignature = ""
 
     private func warmPanel() {
-        let p = panel ?? makePanel()
+        guard panel == nil else { return }
+        let p = makePanel()
         panel = p
-        guard !isWarmed else { return }
-        isWarmed = true
         // Static-window architecture (docs/panel-resize.md): the window never
         // resizes mid-animation; the shell inside it animates as pure layer
         // work, with the shadow as a CALayer twin resizing in the same commit.
@@ -419,14 +390,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func visibleDisplays() -> [DisplayInfo] {
         let active = displayManager.activePanelDisplayID
-        return displayManager.displays
-            .filter { !VirtualDisplayService.shared.isVirtualDisplay($0.displayID) }
-            .sorted {
-                if ($0.displayID == active) != ($1.displayID == active) { return $0.displayID == active }
-                if $0.isBuiltin != $1.isBuiltin { return $0.isBuiltin }
-                let a = CGDisplayBounds($0.displayID), b = CGDisplayBounds($1.displayID)
-                return a.minY != b.minY ? a.minY < b.minY : a.minX < b.minX
-            }
+        return displayManager.displays.physical.sorted {
+            if ($0.displayID == active) != ($1.displayID == active) { return $0.displayID == active }
+            if $0.isBuiltin != $1.isBuiltin { return $0.isBuiltin }
+            let a = CGDisplayBounds($0.displayID), b = CGDisplayBounds($1.displayID)
+            return a.minY != b.minY ? a.minY < b.minY : a.minX < b.minX
+        }
     }
 
     private func rebuildBlocksIfNeeded(force: Bool = false) {
@@ -618,9 +587,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] uuid in
                 // A smooth-scaling reconnect rebuilt this row collapsed: re-expand its detail and Resolution.
-                guard let self,
-                      let d = self.displayManager.displays.first(where: { $0.displayUUID == uuid })
-                else { return }
+                guard let self, let d = self.displayManager.displays.withUUID(uuid) else { return }
                 self.sectionState.expandedDisplayIDs.insert(d.displayID)
                 self.sectionState.resolutionOpenIDs.insert(d.displayID)
                 DispatchQueue.main.async { self.displayManager.pendingResolutionExpandUUID = nil }
@@ -634,7 +601,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// True while the pointer is over Crisp's status item: the click interceptor owns those presses.
     private var isPointerOverStatusItem: Bool {
-        StatusItemHighlight.isPointerOver(statusItem?.button, at: PressTap.location)
+        statusItem?.button?.window?.frame.contains(PressTap.location) == true
     }
 
     /// Lights the menu bar item while the panel or banner is up; in an expanded interface
@@ -727,7 +694,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Re-probes DDC volume for externals that haven't answered, or didn't at their last read: the
         // connect-time probe can land in the post-link-training garbage window.
-        for display in visibleDisplays() where !display.isBuiltin && VolumeService.shared.needsRead(display) {
+        for display in displayManager.displays.physical where !display.isBuiltin && VolumeService.shared.needsRead(display) {
             VolumeService.shared.refreshVolume(for: display)
         }
 
@@ -747,18 +714,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.panel != nil else { return }
-                    // Not for our admin auth dialog, an in-panel alert or a tracking menu: an outside
-                    // click there
-                    // cancels the menu, not the panel. Excludes the shadow margins.
+                    // Not for our admin auth dialog or a tracking menu: an outside click there cancels the
+                    // menu, not the panel. Excludes the shadow margins.
                     let visible = self.canvas.visibleScreenFrame()
-                    if PanelOpenGuard.isMenuTracking {
-                        if !visible.contains(PressTap.location) {
-                            self.trackingMenu?.cancelTracking()
-                        }
+                    if let menu = self.trackingMenu {
+                        if !visible.contains(PressTap.location) { menu.cancelTracking() }
                         return
                     }
-                    if PanelOpenGuard.suppressAutoDismiss
-                        || PanelOpenGuard.isConfirmationActive { return }
+                    if PanelOpenGuard.suppressAutoDismiss { return }
                     // Global monitors fire only for other apps' clicks, but the crossfade's snapshot overlay
                     // intercepts every click: close only when the cursor is outside the panel and item.
                     if visible.contains(PressTap.location) { return }
@@ -955,9 +918,8 @@ extension AppDelegate {
 extension AppDelegate {
     func windowDidResignKey(_ notification: Notification) {
         if (notification.object as? MenuPanel) === panel {
-            // Not while our admin auth dialog, a tracking menu or an in-panel alert is up: they take key.
-            if PanelOpenGuard.suppressAutoDismiss || PanelOpenGuard.isMenuTracking
-                || PanelOpenGuard.isConfirmationActive { return }
+            // Not while our admin auth dialog or a tracking menu is up: they take key.
+            if PanelOpenGuard.suppressAutoDismiss || trackingMenu != nil { return }
             // A soft-reconnect just settled: focus steals are noise (real click-aways use the click monitor).
             if Date() < PanelOpenGuard.resignKeyGraceUntil { return }
             // Press on Crisp's own item: its interceptor owns the toggle; closing here would reopen it.

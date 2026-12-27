@@ -20,12 +20,6 @@ enum StatusItemHighlight {
     }
 
     @MainActor
-    static func isPointerOver(_ button: NSStatusBarButton?, at point: NSPoint) -> Bool {
-        guard let window = button?.window else { return false }
-        return window.frame.contains(point)
-    }
-
-    @MainActor
     private static func draw(_ lit: Bool, on button: NSStatusBarButton) {
         button.wantsLayer = true
         guard let host = button.layer else { return }
