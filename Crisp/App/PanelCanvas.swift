@@ -288,8 +288,8 @@ final class PanelCanvas {
             // mappings deferred during the flight.
             self.endFlightMuting()
             self.windowTight()
-            self.useRestShadow()
         }
+        useFlightShadow()
     }
 
     func setBlocks(_ newBlocks: [PanelBlock], footer newFooter: PanelBlock) {
@@ -388,7 +388,6 @@ final class PanelCanvas {
         layoutNow()
         endFlightMuting()
         windowTight()
-        useRestShadow()
     }
 
     private func animateToTargets() {
@@ -419,9 +418,7 @@ final class PanelCanvas {
             let a: CGFloat = fadeInIdx.contains(i) ? 0 : 1
             if blocks[i].host.alphaValue != a { blocks[i].host.alphaValue = a }
         }
-        // Grows the window once per toggle, at rest, so its WindowServer cost can't cause a jump;
-        // shadow swaps first so the grow's setFrame is shadowless.
-        useFlightShadow()
+        // Grows the window once per toggle, at rest, so its WindowServer cost can't cause a jump.
         windowForFlight()
         flightTicks = 0
         flightHostLayouts0 = CountedHostingView.layoutCount
@@ -556,42 +553,34 @@ final class PanelCanvas {
     /// The CA clone shadow is always worn: switching native/clone per frame flashes at settle
     /// (docs/panel-resize.md, Shadow twin).
     private func useFlightShadow() {
-        // Disabled actions: raw layer changes animate implicitly (0.25s fade), but the native shadow
-        // they replace vanishes instantly, reading as a rim flash.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shadowView?.isHidden = false
-        // Appearance from NSApp, not the panel (off screen and unresolved when first applied). Values
-        // are calibrated per mode (docs/panel-resize.md, Shadow twin).
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let flat = SystemLook.isMacOS27OrLater
-        shellView?.layer?.borderWidth = dark && !flat ? 1 : 0
-        bottomEdge.isHidden = !dark
-        hidesBottomRim = flat && dark
-        shadowView?.layer?.borderColor = NSColor.black
-            .withAlphaComponent(dark ? (flat ? 0.58 : 0.85) : 0.29).cgColor
-        // A whole NSShadow, not a mutated color: AppKit syncs the view's shadow to its layer only on
-        // a display pass.
-        let menuShadow = NSShadow()
-        menuShadow.shadowColor = NSColor.black
-            .withAlphaComponent(dark ? 0.37 : (flat ? 0.08 : 0.21))
-        menuShadow.shadowBlurRadius = 8.5
-        menuShadow.shadowOffset = NSSize(width: 0, height: -4)
-        shadowView?.shadow = menuShadow
-        CATransaction.commit()
-        panel?.hasShadow = false
+        CATransaction.withoutActions {
+            // Appearance from NSApp, not the panel (off screen and unresolved when first applied). Values
+            // are calibrated per mode (docs/panel-resize.md, Shadow twin).
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let flat = SystemLook.isMacOS27OrLater
+            shellView?.layer?.borderWidth = dark && !flat ? 1 : 0
+            bottomEdge.isHidden = !dark
+            hidesBottomRim = flat && dark
+            shadowView?.layer?.borderColor = NSColor.black
+                .withAlphaComponent(dark ? (flat ? 0.58 : 0.85) : 0.29).cgColor
+            // A whole NSShadow, not a mutated color: AppKit syncs the view's shadow to its layer only on
+            // a display pass.
+            let menuShadow = NSShadow()
+            menuShadow.shadowColor = NSColor.black
+                .withAlphaComponent(dark ? 0.37 : (flat ? 0.08 : 0.21))
+            menuShadow.shadowBlurRadius = 8.5
+            menuShadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadowView?.shadow = menuShadow
+        }
     }
 
-    private func useRestShadow() {
-        useFlightShadow()
-    }
-
-    /// Re-applies appearance-tied rim and shadow tints: useFlightShadow runs only on a flight or
-    /// settle, so a light/dark switch or first open would show the wrong rim.
+    /// Rim, shadow and band follow only light and dark: set again at each open and theme change, never by a
+    /// flight.
     func refreshAppearance() {
         guard panel != nil else { return }
-        useRestShadow()
+        useFlightShadow()
         tintBands()
+        layoutNow()  // the twin ends a pixel higher when hidesBottomRim turns on
     }
 
     /// Paints the detail band (labelColor at 8%, matching SwiftUI's Color.primary band) on banded

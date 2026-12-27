@@ -355,22 +355,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let shadowLayer = CALayer()
         shadowLayer.masksToBounds = false
         shadowLayer.borderWidth = 2
-        shadowLayer.borderColor = NSColor.black.withAlphaComponent(0.29).cgColor
-        shadowLayer.cornerRadius = 17
         // Knockout mask: the glass backdrop never samples the shadow (docs/panel-resize.md, Shadow twin).
         let knockout = CAShapeLayer()
         knockout.fillRule = .evenOdd
         shadowLayer.mask = knockout
         shadow.layer = shadowLayer
         shadow.wantsLayer = true
-        // Set through the view API: AppKit syncs shadow to layer only on a display pass
-        // (docs/panel-resize.md,
-        // Shadow twin).
-        let menuShadow = NSShadow()
-        menuShadow.shadowColor = NSColor.black.withAlphaComponent(0.21)
-        menuShadow.shadowBlurRadius = 8.5
-        menuShadow.shadowOffset = NSSize(width: 0, height: -4)
-        shadow.shadow = menuShadow
         root.addSubview(shadow)
 
         // Blocks live inside a plain container: as contentView, NSHostingView's sizing fights manual resizes.
@@ -738,9 +728,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildBlocksIfNeeded()
         panelOriginDisplayUUID = displayManager.activePanelDisplayID.flatMap { CGHelpers.uuidString(for: $0) }
 
-        // Re-applies appearance-tied rim/shadow before becoming visible: colors
-        // are otherwise only refreshed on a flight, so first open or a mode
-        // switch would show the wrong rim until an expansion fixed it.
         canvas.refreshAppearance()
 
         p.ignoresMouseEvents = false
